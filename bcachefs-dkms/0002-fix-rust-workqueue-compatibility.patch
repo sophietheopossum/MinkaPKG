@@ -1,0 +1,37 @@
+Subject: [PATCH] async_exec: use the C workqueue compatibility alias
+
+Linux 7.3 removed kernel::workqueue::system_unbound() in favor of
+system_dfl(). Obtain the queue through a C helper so the executor works
+with both the host and vendored Rust kernel crates. bcachefs.h already
+aliases system_dfl_wq to system_unbound_wq on kernels older than 6.17.
+
+diff --git a/fs/bcachefs.h b/fs/bcachefs.h
+--- a/fs/bcachefs.h
++++ b/fs/bcachefs.h
+@@ -66,6 +66,11 @@
+ #define WQ_PERCPU	0
+ #define system_dfl_wq	system_unbound_wq
+ #endif
++
++static inline struct workqueue_struct *bch2_system_dfl_wq(void)
++{
++	return system_dfl_wq;
++}
+ #endif
+ 
+ #include "bcachefs_format.h"
+diff --git a/fs/util/async_exec.rs b/fs/util/async_exec.rs
+--- a/fs/util/async_exec.rs
++++ b/fs/util/async_exec.rs
+@@ -185,7 +185,10 @@ pub fn system_unbound() -> &'static Queue {
+ 
+ #[cfg(kernel)]
+ pub fn system_unbound() -> &'static Queue {
+-    kernel::workqueue::system_unbound()
++    // Use the C compatibility alias across kernel and vendored Rust APIs.
++    // SAFETY: the system workqueue is initialized before this module is
++    // loaded and remains valid for the lifetime of the kernel.
++    unsafe { Queue::from_raw(crate::c::bch2_system_dfl_wq()) }
+ }
+ 
+ // ---- WaitGroup: an async fork-join barrier ----

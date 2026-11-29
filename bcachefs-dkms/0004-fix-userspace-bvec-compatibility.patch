@@ -1,0 +1,30 @@
+Subject: [PATCH] use the userspace bvec iterator layout regardless of host headers
+
+The userspace shim's bvec_iter still has bi_bvec_done. The host's
+linux/version.h may describe Linux 7.3 or newer, but that does not change
+the shim's layout. Only select bi_offset when building for those kernels.
+
+diff --git a/fs/data/read.c b/fs/data/read.c
+--- a/fs/data/read.c
++++ b/fs/data/read.c
+@@ -1151,7 +1151,7 @@ static void bch2_read_endio(struct bio *bio)
+ 	if (rbio->bounce) {
+ 		rbio->bio.bi_iter.bi_size	= rbio->pick.crc.compressed_size << 9;
+ 		rbio->bio.bi_iter.bi_idx	= 0;
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
++#if !defined(__KERNEL__) || LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
+ 		rbio->bio.bi_iter.bi_bvec_done	= 0;
+ #else
+ 		rbio->bio.bi_iter.bi_offset	= 0;
+diff --git a/fs/util/util.c b/fs/util/util.c
+--- a/fs/util/util.c
++++ b/fs/util/util.c
+@@ -1031,7 +1031,7 @@
+ 	prt_printf(out, "bi_iter.bi_sector\t%llu\n",	(u64) bio->bi_iter.bi_sector);
+ 	prt_printf(out, "bi_iter.bi_size\t%u\n",	bio->bi_iter.bi_size);
+ 	prt_printf(out, "bi_iter.bi_idx\t%u\n",		bio->bi_iter.bi_idx);
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
++#if !defined(__KERNEL__) || LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
+ 	prt_printf(out, "bi_iter.bi_bvec_done\t%u\n",	bio->bi_iter.bi_bvec_done);
+ #else
+ 	prt_printf(out, "bi_iter.bi_offset\t%u\n",	bio->bi_iter.bi_offset);

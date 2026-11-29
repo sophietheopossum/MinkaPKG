@@ -9,7 +9,7 @@ task_euid() expanded to task_cred_xxx(task, euid); use that directly.
 diff --git a/fs/vendor/kernel-rust/helpers/task.c b/fs/vendor/kernel-rust/helpers/task.c
 --- a/fs/vendor/kernel-rust/helpers/task.c
 +++ b/fs/vendor/kernel-rust/helpers/task.c
-@@ -28,7 +28,7 @@ __rust_helper kuid_t rust_helper_task_uid(struct task_struct *task)
+@@ -30,7 +30,7 @@ __rust_helper kuid_t rust_helper_task_uid(struct task_struct *task)
  
  __rust_helper kuid_t rust_helper_task_euid(struct task_struct *task)
  {

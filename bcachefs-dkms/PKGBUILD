@@ -3,28 +3,50 @@
 # Local rebuild of Arch's bcachefs-dkms 1.39.7 (dkms-only; the tools
 # package is unmodified from the repos) with kernel 7.3 build fixes.
 #
-# 7/11/2026:
+# 0001-0004 are Arch's 3:1.39.7-2 patches, byte for byte (CachyOS's
+# 2.1 is Arch's 2 rebuilt), so this source tree differs from theirs by
+# exactly 0005 and 0006:
+#   0001  never download a prebuilt bcachefs.ko; always compile it.
+#   0002  stable 7.3.6 removed kernel::workqueue::system_unbound() from
+#         the kernel's Rust crate, and 1.39.7 calls it when it builds
+#         with that crate. 0002 builds the queue from the C global
+#         system_dfl_wq through a helper in bcachefs.h (6.16 too, via
+#         its system_unbound_wq alias). It replaces my own 0003 of
+#         25/11/2026, which did the same with kernel::bindings directly.
+#   0003  inode_state_read() cutoff for linux-lts 6.18.64 and later.
+#         Changes nothing on 7.3.
+#   0004  lets the userspace tools build against 7.3 API headers.
+#         Changes nothing in the module.
+#
+# 7/11/2026 (0005, missing from Arch's and CachyOS's):
 #   Upstream kernel 7.3 removed the task_euid() macro, which the vendored
-#   Rust helpers in 1.39.7 still call, so the DKMS build fails outright.
-#   0002 expands it via task_cred_xxx(), exactly what it used to be.
+#   Rust helpers in 1.39.7 still call, so the build with the vendored
+#   Rust stack fails outright. DKMS takes that stack whenever rustc is
+#   not the one the kernel was built with. 0005 expands it via
+#   task_cred_xxx(), exactly what it used to be.
 #
-# 25/11/2026:
-#   Stable kernel 7.3.6 removed kernel::workqueue::system_unbound() from
-#   the kernel's Rust crate (system_dfl() replaces it), and 1.39.7 calls
-#   it when it builds with that crate. 0003 builds the queue from the C
-#   global system_dfl_wq instead, which also builds on 6.17 through
-#   7.3.5 (6.16 has no system_dfl_wq).
+# 29/11/2026 (0006, missing from Arch's and CachyOS's):
+#   The DKMS Rust probe compared only the numbers of rustc's version, but
+#   rustc refuses (E0514) the kernel's crates unless its whole version
+#   line, distro suffix included, matches the one that built them. A
+#   rust rebuild with a new pkgrel that lands before the kernel is
+#   rebuilt with it passed the probe and failed the build, with no
+#   fallback. 0006 compares the whole line, so that case takes the
+#   vendored stack too.
 #
-# Versioning is deliberate: epoch matches upstream (3), pkgver matches
-# (1.39.7), and pkgrel sits above extra (1) and cachyos-extra-v4 (1.1)
-# so this package installs now — while any newer upstream release
-# (pkgver bump or higher pkgrel) automatically supersedes it on -Syu.
-# Delete this package once the repo version builds on current kernels.
+# Versioning: epoch and pkgver match upstream (3, 1.39.7), and pkgrel
+# sits above Arch's (2) and CachyOS's (2.1). That does not keep this
+# package installed on its own: -Syu compares it only with the first
+# repo that carries the name ([minka] is the last), so a later rebuild
+# of theirs (3.1, 4) or a new pkgver replaces it unreviewed. Hence
+# IgnorePkg = bcachefs-dkms bcachefs-tools in /etc/pacman.conf. Install
+# it with pacman -U, or by picking [minka] for it in MinkaSyu.
+# Delete this package once the repo version carries 0005 and 0006.
 
 pkgname=bcachefs-dkms
 epoch=3
 pkgver=1.39.7
-pkgrel=1.1
+pkgrel=3
 pkgdesc='BCacheFS filesystem utilities'
 arch=('x86_64')
 url='https://bcachefs.org/'
@@ -43,19 +65,28 @@ options=(!lto)
 source=(
   "git+https://github.com/koverstreet/bcachefs-tools.git#tag=v${pkgver}"
   0001-do-not-load-binary-modules-for-dkms-package.patch
-  0002-rust-helpers-replace-removed-task_euid.patch
-  0003-rust-workqueue-build-the-queue-from-system_dfl_wq.patch
+  0002-fix-rust-workqueue-compatibility.patch
+  0003-fix-inode-state-compatibility.patch
+  0004-fix-userspace-bvec-compatibility.patch
+  0005-rust-helpers-replace-removed-task_euid.patch
+  0006-rust-probe-compare-the-full-rustc-version-text.patch
 )
 b2sums=('SKIP'
         '55cc2148c23a18f1d286fb77941a03b41ee4b3748728e517e5af06ec88fab41262c67b603907b0da8319bc5f08ff1667edc1480284bd4d3aca72c5412cb68e9f'
-        '3e0ff1a32f490a4273c58846ccdeb39d936d662a956a68ee4d7c853d43069e36f5a1613569479ecfdcdd0d6cdff4f5961c38ae5ba2359241b48860b59d634c5b'
-        '0544e8d27c350ff7b3f82168a0aceb39d10c14fd14182a0eb2452d9b2d9b15941a2e10edb43e70afdac4abb22dfb07039f7d3685e7219841152cca0b6dab2a30')
+        '3d47cf629018ccb6b74e1c28ad09c4a4bb593ccde90ab27d9ed7c1bdbca331c8c7e87e14bc52c36442b883d56f9388768782e6241e703593ed4afe9db6d81895'
+        '608b9f7afd3edff7082fb811e9ddd32d694f42fa3c756b531c060007a115e0536cbf1066d84c00ca680c464b908f7e4f25ec0808c87671c0f015eb435d0f7b13'
+        '4425682990f37eae6f9aefaeb32efccdeb83f4b0d3f979c1872ac5adaa32cd6c28b0c7dc3af6e924d412f039f79022948580b1eb78b45f5a414e655c5e8aa2f9'
+        'f813f6cfae3e5b07228a4d53480162e47fd8eb53bcf2692406f14ae7685b14dea09c51c9769daa3898c0c59a9805d6e66368d878e00b212092848d66b20f1ebd'
+        '6b371c625ba4d09300c1ad26ee1f9bd6bcbb67449baf7dbceca24c1934f6eace70c16613e93906aa21151e52a9f9df0ab1b19fea08bc5bc8a779d6887c6a99f8')
 
 prepare() {
   cd bcachefs-tools
   patch -Np1 < ../0001-do-not-load-binary-modules-for-dkms-package.patch
-  patch -Np1 < ../0002-rust-helpers-replace-removed-task_euid.patch
-  patch -Np1 < ../0003-rust-workqueue-build-the-queue-from-system_dfl_wq.patch
+  patch -Np1 < ../0002-fix-rust-workqueue-compatibility.patch
+  patch -Np1 < ../0003-fix-inode-state-compatibility.patch
+  patch -Np1 < ../0004-fix-userspace-bvec-compatibility.patch
+  patch -Np1 < ../0005-rust-helpers-replace-removed-task_euid.patch
+  patch -Np1 < ../0006-rust-probe-compare-the-full-rustc-version-text.patch
 }
 
 package() {

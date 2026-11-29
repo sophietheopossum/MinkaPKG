@@ -1,0 +1,132 @@
+The DKMS Rust probe (scripts/rust-is-available-dkms.sh) decides whether
+the module builds with the kernel's own Rust crates, and it compares only
+the numbers in `rustc --version` with the kernel's. rustc itself refuses
+a crate unless the whole version line that built it is identical to its
+own, commit, date and distribution suffix included. A rust rebuild with
+a new pkgrel ("(Arch Linux rust 1:1.100.0-2)") that lands before the
+kernel is rebuilt therefore passes the probe, and the module build then
+stops at:
+
+  error[E0514]: found crate `core` compiled by an incompatible version of rustc
+
+with no fallback, so the next initramfs has no bcachefs.ko.
+
+Compare the whole first line of `rustc --version` with the version
+string in the header of the kernel's libcore.rmeta, the bytes rustc
+reads (with CONFIG_RUSTC_VERSION_TEXT from auto.conf when the header
+layout is not recognised, refusing when neither can be read). A mismatch
+goes through skip(), so the build takes the vendored Rust stack, as it
+already does for a different rustc release. On 7.3 that stack needs
+0005.
+
+diff --git a/fs/scripts/rust-is-available-dkms.sh b/fs/scripts/rust-is-available-dkms.sh
+index cc2c71769..1278ffe05 100755
+--- a/fs/scripts/rust-is-available-dkms.sh
++++ b/fs/scripts/rust-is-available-dkms.sh
+@@ -66,6 +66,8 @@ rustc_output=$(LC_ALL=C "$RUSTC" --version 2>/dev/null) ||
+ 	skip "rustc ($RUSTC) not found or failed to run"
+ rustc_version=$(echo "$rustc_output" |
+ 	sed -nE '1s:.*rustc ([0-9]+\.[0-9]+\.[0-9]+).*:\1:p')
++# The whole line, commit, date and distribution suffix included: see below.
++rustc_version_text=$(printf '%s\n' "$rustc_output" | sed -n 1p)
+ 
+ if [ -z "$rustc_version" ]; then
+ 	skip "could not parse a rustc version from '$rustc_output'"
+@@ -106,16 +108,86 @@ fi
+ # host — straight to E0514 rather than to the C-only module this script exists
+ # to fall back to.
+ #
+-# So ask the artifact we actually link against. An rmeta opens with a
+-# length-prefixed version string at offset 17, right after the "rust" magic and
+-# the format version — the same string rustc reads to decide E0514. Extracted
+-# with head/tr/grep rather than strings(1), which is binutils and not something
+-# a DKMS build environment is guaranteed to have.
+-libcore_version=$(head -c 4096 "$libcore" 2>/dev/null | tr -c '[:print:]' '\n' |
+-	grep -oE 'rustc [0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's/^rustc //')
+-
+-if [ -n "$libcore_version" ] && [ "$libcore_version" != "$rustc_version" ]; then
+-	skip "rustc $rustc_version cannot use the kernel's Rust stdlib, which was built by rustc $libcore_version ($libcore)"
+-fi
++# So ask the artifact we actually link against, and compare ALL of its version
++# string. rustc decides E0514 by comparing the version string in the crate's
++# header with its own `rustc --version` line, byte for byte: the commit hash,
++# the date and a distribution's suffix, "(Arch Linux rust 1:1.100.0-1)",
++# included. A rebuild of the same release (a new pkgrel) is therefore as
++# incompatible as a new release, while every version number still agrees.
++#
++# An rmeta opens with the "rust" magic and the format version; a little later
++# (offset 41 for rustc 1.100) comes the version string, LEB128
++# length-prefixed: the bytes rustc reads. Look for exactly our length and line
++# in the first 4 KiB. od/awk rather than strings(1), which is binutils and not
++# something a DKMS build environment is guaranteed to have. The awk prints
++# "match", else the version string the header does carry, else nothing.
++libcore_version=$(head -c 4096 "$libcore" 2>/dev/null | od -An -v -tu1 |
++	BCH_WANT="$rustc_version_text" LC_ALL=C awk '
++	BEGIN {
++		for (c = 32; c < 127; c++)
++			ord[sprintf("%c", c)] = c
++		want = ENVIRON["BCH_WANT"]
++		wl = length(want)
++		n = 0
++		if (wl < 128) {
++			w[n++] = wl
++		} else {
++			w[n++] = wl % 128 + 128
++			w[n++] = int(wl / 128)
++		}
++		for (k = 1; k <= wl; k++) {
++			ch = substr(want, k, 1)
++			if (!(ch in ord))
++				wl = 0		# not printable ASCII: never matches
++			w[n++] = ord[ch]
++		}
++		wn = wl ? n : 0
++	}
++	{ for (f = 1; f <= NF; f++) b[nb++] = $f + 0 }
++	END {
++		for (i = 0; wn && i + wn <= nb; i++) {
++			for (k = 0; k < wn && b[i + k] == w[k]; k++)
++				;
++			if (k == wn) {
++				print "match"
++				exit
++			}
++		}
++		# "rustc " is 114 117 115 116 99 32
++		for (i = 1; i + 6 <= nb; i++) {
++			if (b[i] != 114 || b[i+1] != 117 || b[i+2] != 115 ||
++			    b[i+3] != 116 || b[i+4] != 99 || b[i+5] != 32)
++				continue
++			end = (b[i-1] >= 6 && b[i-1] < 128) ? i + b[i-1] : nb
++			s = ""
++			for (j = i; j < end && j < nb && b[j] >= 32 && b[j] < 127; j++)
++				s = s sprintf("%c", b[j])
++			print s
++			exit
++		}
++	}')
++
++case $libcore_version in
++match)
++	;;
++'')
++	# No version string where this script expects one: a header layout it
++	# does not know. Compare with the rustc the kernel was configured with,
++	# the one that built rust/ in any kernel built in one go.
++	config_text=$(sed -n 's/^CONFIG_RUSTC_VERSION_TEXT=//p' \
++		"$KERNEL_OBJ/include/config/auto.conf" 2>/dev/null | sed 's/^"\(.*\)"$/\1/')
++	[ -n "$config_text" ] ||
++		skip "cannot tell which rustc built $libcore; rustc refuses crates from any other (E0514)"
++	[ "$config_text" = "$rustc_version_text" ] ||
++		skip "$rustc_version_text is not the rustc the kernel was built with ($config_text); rustc refuses its crates (E0514)"
++	;;
++"$rustc_version_text")
++	# The same string, in a header layout the exact match above does not
++	# know: still the rustc that built the kernel's crates.
++	;;
++*)
++	skip "$rustc_version_text cannot use the kernel's Rust stdlib, built by $libcore_version ($libcore); rustc needs the identical version string (E0514)"
++	;;
++esac
+ 
+ echo y
