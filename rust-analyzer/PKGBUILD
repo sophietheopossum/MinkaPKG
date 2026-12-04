@@ -57,11 +57,9 @@
 # package is newer. A newer release in CachyOS still replaces this one.
 
 pkgname=rust-analyzer
-# The release tag without its dashes, as in Arch. Keep pkgver a literal line:
-# `minkarepo update` rewrites it, and _tag follows from it.
-pkgver=20261116
-# 2, not 1: see the header. `minkarepo update` resets it to pkgrel_new (2).
-pkgrel=2
+_pkgver=2026-11-30
+pkgver=${_pkgver//-/}
+pkgrel=1.1
 _tag=${pkgver:0:4}-${pkgver:4:2}-${pkgver:6:2}
 pkgdesc='Rust compiler front-end for IDEs'
 arch=(x86_64)
