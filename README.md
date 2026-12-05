@@ -117,7 +117,10 @@ terminal. A package you don't care to follow gets `track=no` ("don't track"
 there, or `minkarepo track <pkg> no`): `check` lists it as untracked without
 asking upstream, and `update --all` leaves it alone. `pkgrel_new=N` sets the
 pkgrel a bump starts from (bcachefs-dkms uses 2, so CachyOS's `x-1.1` rebuild
-never sorts above it).
+never sorts above it). `tag_var=NAME` is for a PKGBUILD whose `pkgver=` follows
+from the tag kept in another variable, as Arch's rust-analyzer does
+(`_pkgver=2026-11-30`, `pkgver=${_pkgver//-/}`): a bump writes the tag to
+`NAME=` and leaves the `pkgver=` line alone (rust-analyzer uses `_pkgver`).
 
 Versions stay release versions everywhere: nothing is versioned by commit.
 `minka-syu`'s `pkgver()` takes the higher of the MinkaSyu checkout's newest

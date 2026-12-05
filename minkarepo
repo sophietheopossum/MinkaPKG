@@ -257,6 +257,12 @@ do_remove() {
 #   kind=watch-package  package=NAME        a sync-repo package's version; only
 #                                           reported, the bump is by hand
 #   version_sed=SED     tag -> pkgver (default s/^v//)
+#   tag_var=NAME        for a PKGBUILD whose pkgver= follows from the tag kept
+#                       in another variable (Arch's `_pkgver=2026-11-30` with
+#                       `pkgver=${_pkgver//-/}`): update writes the tag to
+#                       NAME= and leaves the pkgver= line as it is, and
+#                       refuses when makepkg then reads another pkgver.
+#                       github-release and github-tag only
 #   pkgrel_new=N        pkgrel after a pkgver bump (default 1)
 # A package dir without an `upstream` file is not tracked.
 #   auto=yes|no         whether `update --all` may bump and publish it unasked
@@ -284,6 +290,15 @@ up_get() {
 valid_pkgver() {
 	case $1 in
 	'' | *[!A-Za-z0-9._+~]*) return 1 ;;
+	esac
+}
+
+# A tag that is safe in the sed of set_field and unquoted in a PKGBUILD: what
+# valid_pkgver allows and `-`, without `~` (bash expands a leading one, and
+# no git tag has one).
+valid_tag() {
+	case $1 in
+	'' | *[!A-Za-z0-9._+-]*) return 1 ;;
 	esac
 }
 
@@ -395,13 +410,16 @@ max_version() {
 }
 
 # Ask upstream. Sets up_kind, up_auto, up_track, up_note, up_version (in pkgver
-# form), up_commit (git-commit only) and, when it could not tell, up_error.
+# form), up_tag (the tag behind up_version: github-release, and github-tag
+# with tag_var=), up_commit (git-commit only) and, when it could not tell,
+# up_error.
 resolve_upstream() {
 	up_kind=$(up_get kind)
 	up_auto=$(up_get auto)
 	up_track=$(up_get track)
 	up_note=$(up_get note)
 	up_version=
+	up_tag=
 	up_commit=
 	up_error=
 	repo=$(up_get repo)
@@ -415,6 +433,7 @@ resolve_upstream() {
 			return 0
 		fi
 		up_version=$(printf '%s\n' "$tag" | sed -e "$vsed")
+		up_tag=$tag
 		;;
 	github-tag)
 		re=$(up_get tag_regex)
@@ -428,6 +447,17 @@ resolve_upstream() {
 		up_version=$(printf '%s\n' "$tags" | sed 's#.*refs/tags/##' | grep -E "$re" |
 			sed -e "$vsed" | grep -E '^[A-Za-z0-9._+~]+$' | max_version)
 		[ -n "$up_version" ] || up_error="no tag of $repo matches $re"
+		# The tag itself, for tag_var=: the last tag in ls-remote's order that
+		# version_sed turns into that version.
+		if [ -n "$up_version" ] && [ -n "$(up_get tag_var)" ]; then
+			up_tag=$(printf '%s\n' "$tags" | sed 's#.*refs/tags/##' | grep -E "$re" | tac |
+				while IFS= read -r t; do
+					if [ "$(printf '%s\n' "$t" | sed -e "$vsed")" = "$up_version" ]; then
+						printf '%s\n' "$t"
+						break
+					fi
+				done)
+		fi
 		;;
 	git-commit)
 		branch=$(up_get branch)
@@ -579,7 +609,8 @@ do_check() {
 	done
 }
 
-# Move the PKGBUILD to upstream's version: pkgver (or _commit), pkgrel, sums.
+# Move the PKGBUILD to upstream's version: pkgver (or the tag_var= variable it
+# follows from, or _commit), pkgrel, sums.
 # Runs in a subshell (see do_update), so a die here restores the PKGBUILD.
 bump_pkgbuild() {
 	set -e
@@ -592,7 +623,25 @@ bump_pkgbuild() {
 		;;
 	local) return 0 ;; # refresh_pkgver, run by publish, writes it
 	*)
-		set_field pkgver "$up_version"
+		tag_var=$(up_get tag_var)
+		if [ -n "$tag_var" ]; then
+			# pkgver= follows from the tag in $tag_var: write the tag, and
+			# check that makepkg then reads the version upstream gave.
+			name=$(basename "$pkgdir")
+			case $tag_var in
+			[0-9]* | *[!A-Za-z0-9_]*) die "$name: tag_var=$tag_var is not a variable name" ;;
+			esac
+			[ -n "$up_tag" ] || die "$name: tag_var=$tag_var, but kind=$up_kind gives no tag"
+			valid_tag "$up_tag" || die "$name: the tag '$up_tag' cannot be written to $tag_var="
+			set_field "$tag_var" "$up_tag"
+			info=$(cd "$pkgdir" && makepkg --printsrcinfo 2>&1) ||
+				die "$name: makepkg cannot read the PKGBUILD with $tag_var=$up_tag: $info"
+			got=$(printf '%s\n' "$info" | sed -n 's/^[[:space:]]*pkgver = //p' | head -n 1)
+			[ "$got" = "$up_version" ] ||
+				die "$name: $tag_var=$up_tag gives pkgver '$got', not $up_version (its pkgver= line must follow from $tag_var as version_sed does)"
+		else
+			set_field pkgver "$up_version"
+		fi
 		set_field pkgrel "${rel:-1}"
 		;;
 	esac
