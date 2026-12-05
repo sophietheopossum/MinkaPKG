@@ -9,8 +9,8 @@ license=('MIT' 'MPL-2.0')
 # What minka links (readelf -d: the compositor's input, seat and GBM, udev,
 # fonts, colour management, the satellite's xcb, PipeWire), then what it
 # loads at run time (EGL, Wayland, Vulkan), then what is run rather than
-# linked: Xwayland, the QML windows (quickshell), the PipeWire daemon for the
-# portal's screen casts, python for the shell's and MinkaConf's scripts, and
+# linked: Xwayland, MinkaLedger's QML window (quickshell), the PipeWire
+# daemon for the portal's screen casts, python for the shell's script, and
 # MinkaSyu's tools (pacman reads, paru applies, meld compares, appstream
 # describes).
 depends=('glibc' 'libgcc' 'libinput' 'seatd' 'mesa' 'systemd-libs' 'libxkbcommon'
@@ -21,8 +21,7 @@ depends=('glibc' 'libgcc' 'libinput' 'seatd' 'mesa' 'systemd-libs' 'libxkbcommon
          'meld' 'paru')
 makedepends=('cargo' 'git' 'rsync')
 optdepends=('rio: default terminal for applying updates'
-            'kitty: the default terminal (Super+T)'
-            'python-pillow: MinkaConf cursor previews')
+            'kitty: the default terminal (Super+T)')
 # minka-syu was its own package until MinkaSyu joined the one binary.
 provides=('minka-syu')
 conflicts=('minka-syu')
