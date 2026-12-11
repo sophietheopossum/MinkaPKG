@@ -69,16 +69,101 @@ pkgver() {
 # reading __DATE__ would see 1/1/2026.
 _source_date_epoch=1767225600
 
+# AutoFDO (29/11/2026): minka is compiled with a sample profile of what the
+# running compositor executes, so LLVM lays out, inlines and predicts its code
+# for that. 85% of the compositor's user-space cycles were in minka's own code
+# (29/11/2026, against 8% in libc and 3% each in Mesa and libwayland), so
+# that is where it can help.
+#
+# The loop: build() compiles with line tables and symbols, and
+# autofdo/save-binary keeps that unstripped minka under
+# ~/.local/state/minka/autofdo, named by its build-id (makepkg strips only the
+# copy it packages, and strip keeps the build-id). Once the package is
+# installed and its session running, minka-autofdo-collect.timer (a user unit)
+# runs autofdo/collect every half hour, which samples the compositor's
+# branches for two minutes and turns them into a profile of that build. The
+# next build() asks autofdo/snapshot for a frozen profile and compiles with it.
+#
+# The flags: -Cdebuginfo=limited, because llvm-profgen matches functions by
+# the linkage names in the line tables, which line-tables-only leaves out;
+# -Cstrip=none, which overrides the -Cstrip=debuginfo cargo passes for a
+# profile without debug; -Cprofile-sample-use=<snapshot> when there is one.
+# They make the release build slower and target/release larger; makepkg
+# strips the line tables and symbols from the binary it packages.
+#
+# They go in through cargo --config, as target rustflags: cargo appends those
+# to ~/.cargo/config.toml's (mold, target-cpu=native). RUSTFLAGS or
+# CARGO_ENCODED_RUSTFLAGS in the environment would replace both, silently,
+# so they are unset. Rustflags are not hashed into -C metadata, so the
+# symbol names, which a profile is keyed by, stay the same with or without a
+# profile; [profile] keys would be hashed and rename every symbol.
+#
+# rustc lists the profile in every crate's dep-info, so a new profile, or the
+# same file with a new mtime, rebuilds every crate. A profile is therefore
+# never used while it grows: snapshot freezes one, named by its content, and
+# replaces it only when the newest is more than a week old and the collected
+# data has changed. The first waits for about three rounds of samples.
+#
+# What makes one stale: every rust package (a new version or just a new
+# pkgrel) changes `rustc -vV`, which is hashed into every symbol name, and the
+# old profile then matches about nothing. Profiles are kept per compiler, so
+# the first build after a Rust update has none, and collecting on that build
+# fills a new one. A Cargo.lock update renames the symbols of the crates it
+# moves. An edit moves the lines of what it touches, which then loses those
+# samples and keeps the rest. On a test program, a small edit lost up to half
+# the samples of the crate that inlined the edited code, and
+# -Cllvm-args=-salvage-stale-profile won back 0.3% of those, so it is not used.
+#
+# With no profile (none yet, or snapshot failing), this is an ordinary build
+# that has line tables.
+#
+# OFF unless MINKADE_AUTOFDO=1 (30/11/2026): none of this has run on minka
+# yet. The release build with debuginfo=limited (thin LTO) was never seen to
+# fit in memory here, and on a test program a profile that matched nothing
+# gave most of the gain, while profiles collected from profiled builds lost
+# most of it. With it off, build() and check() are exactly as before.
+_autofdo=${MINKADE_AUTOFDO:-0}
+_autofdo_rustflags() {
+	local flags='"-Cdebuginfo=limited", "-Cstrip=none"'
+	[ -z "$1" ] || flags+=", \"-Cprofile-sample-use=$1\""
+	printf 'target.x86_64-unknown-linux-gnu.rustflags=[%s]\n' "$flags"
+}
+
 build() {
 	cd "$_minkade"
 	export RUSTUP_TOOLCHAIN=stable
-	SOURCE_DATE_EPOCH=$_source_date_epoch cargo build --frozen --release -p minka
+	unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+	if [ "$_autofdo" != 1 ]; then
+		SOURCE_DATE_EPOCH=$_source_date_epoch cargo build --frozen --release -p minka
+		return
+	fi
+	local profile
+	profile=$("$startdir/autofdo/snapshot") || profile=
+	if [ -n "$profile" ]; then
+		echo "AutoFDO: building with the profile $profile"
+	else
+		echo "AutoFDO: no profile yet, building without one"
+	fi
+	# check() builds with the same one.
+	printf '%s\n' "$profile" > "$srcdir/autofdo-profile"
+	SOURCE_DATE_EPOCH=$_source_date_epoch cargo build --frozen --release -p minka \
+		--config "$(_autofdo_rustflags "$profile")"
+	"$startdir/autofdo/save-binary" target/release/minka "$(git rev-parse HEAD)" ||
+		echo "warning: AutoFDO: this build's unstripped minka was not saved, so it will not be profiled" >&2
 }
 
 check() {
 	cd "$_minkade"
 	export RUSTUP_TOOLCHAIN=stable
-	SOURCE_DATE_EPOCH=$_source_date_epoch cargo test --frozen --release -p minka-syu -p minka-syu-gui
+	unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+	if [ "$_autofdo" != 1 ]; then
+		SOURCE_DATE_EPOCH=$_source_date_epoch cargo test --frozen --release -p minka-syu -p minka-syu-gui
+		return
+	fi
+	# build()'s flags, so that the tests reuse the crates it compiled: with
+	# other rustflags cargo would compile all of them again, beside these.
+	SOURCE_DATE_EPOCH=$_source_date_epoch cargo test --frozen --release -p minka-syu -p minka-syu-gui \
+		--config "$(_autofdo_rustflags "$(cat "$srcdir/autofdo-profile" 2> /dev/null)")"
 }
 
 package() {

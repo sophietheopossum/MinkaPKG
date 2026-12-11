@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# save-binary: keeps the unstripped minka of a package build, for collect.
+#
+# Usage: save-binary BINARY [COMMIT]
+#
+# The PKGBUILD's build() calls it after cargo, with target/release/minka.
+# makepkg strips the copy it packages and the next build overwrites this one,
+# but llvm-profgen needs the very binary that ran, line tables and all, to
+# turn branch addresses into lines. collect finds the copy by the build-id of
+# the running compositor, which strip keeps.
+#
+# The copy goes to bin/<build-id>/minka with a meta file beside it, saying
+# which compiler made it (the toolkey that snapshot sorts profiles by), from
+# which commit, and when. On bcachefs the copy is a reflink, which takes no
+# space of its own until cargo replaces target/release/minka.
+set -euo pipefail
+. "$(dirname -- "$(readlink -f -- "$0")")/lib.sh"
+
+bin=${1:?usage: save-binary BINARY [COMMIT]}
+commit=${2:-unknown}
+
+id=$(build_id "$bin")
+if [ -z "$id" ]; then
+    note "$bin has no build-id; not saved"
+    exit 1
+fi
+# Not grep -q: it stops reading at the first match, readelf dies of SIGPIPE
+# and pipefail calls that a failure.
+if ! readelf -SW -- "$bin" | grep ' \.debug_line ' > /dev/null; then
+    note "$bin has no line tables (-Cdebuginfo=limited); not saved"
+    exit 1
+fi
+
+ensure_state
+# snapshot deletes a build directory with no meta in it, under this lock.
+exec 9> "$state/lock"
+flock -w 600 9
+dir=$state/bin/$id
+mkdir -p "$dir"
+# The same build-id is the same binary: a rebuild with nothing changed.
+if [ ! -f "$dir/minka" ]; then
+    cp --reflink=auto -- "$bin" "$dir/minka.tmp"
+    mv -f -- "$dir/minka.tmp" "$dir/minka"
+fi
+now=$(date +%s)
+cat > "$dir/meta.tmp" << EOF
+toolkey=$(toolkey)
+commit=$commit
+saved=$now
+date=$(date -d "@$now" '+%-d/%-m/%Y %H:%M')
+size=$(stat -c %s "$dir/minka")
+EOF
+mv -f -- "$dir/meta.tmp" "$dir/meta"
+note "saved build ${id:0:12} for profiling ($dir/minka)"

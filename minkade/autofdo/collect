@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# collect: one AutoFDO collection round. minka-autofdo-collect.timer runs it
+# every half hour.
+#
+# Usage: collect    (no arguments)
+#
+# It records which branches the running compositor takes, for two minutes,
+# with the CPU's last branch record (LBR): each sample is the last 32 taken
+# branches, and so also the code that ran straight through between them.
+# llvm-profgen turns that into a sample profile (function, line offset within
+# it, count) by reading the line tables of the very binary that ran: the
+# unstripped copy save-binary kept, found by the build-id of the running
+# compositor. The round is merged into that build's raw profile, and snapshot
+# later freezes the raw profiles into the one a package build uses.
+#
+# Only user space is sampled, which kernel.perf_event_paranoid=2 allows for
+# your own processes, and nothing but branch addresses is recorded: no call
+# stacks, registers or memory. The perf data still holds code addresses, the
+# pid, thread names, mapped paths and times, so it is written in a directory
+# only you can read, under the state directory, converted at once and
+# deleted on every way out of this script. A round that was SIGKILLed leaves
+# its directory, and the next round deletes it.
+#
+# With no compositor, or more than one (a nested one for testing), or one
+# built before AutoFDO, there is nothing to do and it exits 0.
+#
+# The conversion is the heavy part: llvm-profgen disassembles all of minka's
+# code and reads its line tables. On 29/11/2026, on a minka of the same size
+# (target/release-fast, 57 MB of code, 497 MB file) and one round of samples,
+# it took 21 s of CPU and 2.1 GiB of memory with 1 GiB more pushed to swap;
+# 1.8 GiB and 13 s of that are loading the binary, whatever the samples. So a
+# round is skipped, before recording and again before converting, while less
+# than AUTOFDO_MIN_AVAILABLE_MIB (4096) is available: it would push your apps
+# into swap.
+#
+# For testing: AUTOFDO_PROC (the process name, shoji_wm), AUTOFDO_SECONDS
+# (120), AUTOFDO_PERIOD, AUTOFDO_MIN_AVAILABLE_MIB and AUTOFDO_STATE (see
+# lib.sh).
+set -euo pipefail
+. "$(dirname -- "$(readlink -f -- "$0")")/lib.sh"
+
+seconds=${AUTOFDO_SECONDS:-120}
+# One sample every this many taken branches, a fixed period and not a
+# frequency: LBR sampling made the kernel lower perf_event_max_sample_rate
+# to 16000, and a frequency target makes perf retune the period all the
+# time. On 29/11/2026 the compositor took ~50 million branches a second in
+# user space, so this is ~100 samples a second, ~12000 a round and ~10 MB of
+# perf data. An odd number, so that it does not step in time with a loop.
+period=${AUTOFDO_PERIOD:-500009}
+min_available=${AUTOFDO_MIN_AVAILABLE_MIB:-4096}
+
+enough_memory() {
+    local available
+    available=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
+    [ "$available" -lt "$min_available" ] || return 0
+    note "build ${id:0:12}: round skipped, $available MiB available of the $min_available it wants"
+    return 1
+}
+
+pid=$(the_compositor)
+[ -n "$pid" ] || exit 0
+
+id=$(build_id "/proc/$pid/exe")
+if [ -z "$id" ]; then
+    note "the compositor's binary has no build-id"
+    exit 0
+fi
+copy=$state/bin/$id/minka
+if [ ! -f "$copy" ]; then
+    note "no unstripped copy for $id; built before AutoFDO"
+    exit 0
+fi
+
+for tool in perf llvm-profgen llvm-profdata; do
+    if ! command -v "$tool" > /dev/null; then
+        note "$tool is not installed (packages perf and llvm)"
+        exit 1
+    fi
+done
+enough_memory || exit 0
+
+ensure_state
+exec 8> "$state/collect.lock"
+flock -n 8 || exit 0
+rm -rf -- "$state"/collect.*/
+
+tmp=$(mktemp -d "$state/collect.XXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+# A stop from systemd: leave through the EXIT trap, once perf (which gets the
+# same signal) has finished.
+trap 'exit 143' TERM INT HUP
+
+# The path the compositor runs from, as its maps show it: /usr/bin/minka, or
+# "/usr/bin/minka (deleted)" once an upgrade has replaced the file.
+exe=$(readlink "/proc/$pid/exe")
+
+# --no-buildid-cache: perf would otherwise copy every binary it saw into
+# ~/.debug. --no-buildid: nothing here needs perf's build-id list.
+if ! perf record --no-buildid --no-buildid-cache \
+        -e BR_INST_RETIRED.NEAR_TAKEN:u -j any,u -c "$period" \
+        -p "$pid" -o "$tmp/perf.data" -- sleep "$seconds" 2> "$tmp/record.log"; then
+    note "perf record failed: $(tail -n 2 "$tmp/record.log" | tr '\n' ' ')"
+    exit 1
+fi
+
+# llvm-profgen keeps only the mmap events of a file named like --binary, and
+# "minka (deleted)" is not "minka". So the text, not --perfdata, with the
+# compositor's mappings pointed at the copy, which then matches either way.
+perf script -i "$tmp/perf.data" --show-mmap-events -F ip,brstack |
+    exe=$exe copy=$copy awk '
+        /PERF_RECORD_MMAP/ {
+            exe = ENVIRON["exe"]; n = length($0) - length(exe)
+            if (n > 0 && substr($0, n, 1) == " " && substr($0, n + 1) == exe)
+                $0 = substr($0, 1, n) ENVIRON["copy"]
+        }
+        { print }' > "$tmp/perf.script"
+rm -f -- "$tmp/perf.data"
+
+samples=$(grep -cv -e PERF_RECORD -e '^$' "$tmp/perf.script" || true)
+if [ "$samples" -eq 0 ]; then
+    note "build ${id:0:12}: no samples in ${seconds}s"
+    exit 0
+fi
+# The trap deletes the samples of a round that cannot be converted now.
+enough_memory || exit 0
+
+if ! llvm-profgen --binary="$copy" --perfscript="$tmp/perf.script" \
+        --format=extbinary --output="$tmp/round.prof" 2> "$tmp/profgen.log"; then
+    note "llvm-profgen failed: $(tail -n 3 "$tmp/profgen.log" | tr '\n' ' ')"
+    exit 1
+fi
+rm -f -- "$tmp/perf.script"
+# Its warnings say how much of the samples it could place.
+sed 's/^/autofdo: llvm-profgen: /' "$tmp/profgen.log" >&2
+
+# snapshot reads raw/ under this lock.
+exec 9> "$state/lock"
+flock -w 600 9
+raw=$state/raw/$id.prof
+if [ -f "$raw" ]; then
+    llvm-profdata merge --sample --extbinary "$raw" "$tmp/round.prof" -o "$tmp/merged.prof"
+    mv -f -- "$tmp/merged.prof" "$raw"
+else
+    mv -f -- "$tmp/round.prof" "$raw"
+fi
+printf '%s %s\n' "$(date +%s)" "$samples" >> "$state/raw/$id.rounds"
+flock -u 9
+
+summary=$(llvm-profdata show --sample --detailed-summary --function=/nonexistent/ "$raw" |
+    sed -n 's/^Total functions: /functions=/p; s/^Total count: /count=/p' | tr '\n' ' ')
+rounds=$(wc -l < "$state/raw/$id.rounds")
+note "build ${id:0:12}: $samples samples in ${seconds}s; its profile now: ${summary}rounds=$rounds"

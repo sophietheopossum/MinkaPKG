@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# snapshot: prints the profile a build of minka should use, and freezes a new
+# one when the last is old.
+#
+# Usage: snapshot    (prints a path, or nothing when there is no profile yet;
+#                     its notes go to stderr)
+#
+# The PKGBUILD's build() calls it before cargo, and the path goes into
+# rustflags as -Cprofile-sample-use. rustc lists the file in every crate's
+# dep-info, so a new path, or a new mtime on the same one, rebuilds every
+# crate. A profile is therefore a frozen snapshot, named by its content and
+# never written again, and a new one is made only when the newest is more
+# than AUTOFDO_MAX_AGE_DAYS (7) old and the collected data has changed since.
+#
+# A snapshot merges the raw profiles of every build made by the current
+# compiler (toolkey, see lib.sh): those of other compilers match nothing, so
+# they are deleted with the builds they came from. Of the unstripped copies,
+# the large files here, the newest AUTOFDO_KEEP (3) builds keep theirs, and so
+# does the build the compositor is running. A build's meta stays while its raw
+# profile is used.
+#
+# The first snapshot for a compiler waits for AUTOFDO_MIN_SAMPLES (30000)
+# samples, about three rounds of an ordinary session: it decides a week of
+# builds, and should not come from two minutes of an idle desktop.
+set -euo pipefail
+. "$(dirname -- "$(readlink -f -- "$0")")/lib.sh"
+
+max_age_days=${AUTOFDO_MAX_AGE_DAYS:-7}
+keep=${AUTOFDO_KEEP:-3}
+min_samples=${AUTOFDO_MIN_SAMPLES:-30000}
+
+ensure_state
+# collect merges into raw/ under the same lock.
+exec 9> "$state/lock"
+flock -w 600 9
+rm -rf -- "$state"/snapshot.*/
+trap 'exit 143' TERM INT HUP
+
+tk=$(toolkey)
+running=$(the_compositor)
+running_id=
+[ -z "$running" ] || running_id=$(build_id "/proc/$running/exe")
+
+# Other compilers' snapshots, builds and raw profiles.
+for dir in "$state"/profiles/*/; do
+    [ -d "$dir" ] || continue
+    [ "$(basename "$dir")" = "$tk" ] || rm -rf -- "$dir"
+done
+inputs=()
+samples=0
+for dir in "$state"/bin/*/; do
+    [ -d "$dir" ] || continue
+    id=$(basename "$dir")
+    if [ "$(sed -n 's/^toolkey=//p' "$dir/meta" 2> /dev/null)" != "$tk" ]; then
+        rm -rf -- "$dir" "$state/raw/$id.prof" "$state/raw/$id.rounds"
+        continue
+    fi
+    if [ -f "$state/raw/$id.prof" ]; then
+        inputs+=("$state/raw/$id.prof")
+        samples=$((samples + $(awk '{ n += $2 } END { print n + 0 }' "$state/raw/$id.rounds" 2> /dev/null || echo 0)))
+    fi
+done
+for f in "$state"/raw/*; do
+    [ -f "$f" ] || continue
+    id=$(basename "${f%.*}")
+    [ -d "$state/bin/$id" ] || rm -f -- "$f"
+done
+
+# Unstripped copies beyond the newest $keep builds.
+n=0
+for meta in "$state"/bin/*/meta; do
+    [ -f "$meta" ] || continue
+    printf '%s %s\n' "$(sed -n 's/^saved=//p' "$meta")" "$(basename "$(dirname "$meta")")"
+done | sort -rn | while read -r _ id; do
+    n=$((n + 1))
+    if [ "$n" -gt "$keep" ] && [ "$id" != "$running_id" ] && [ -f "$state/bin/$id/minka" ]; then
+        rm -f -- "$state/bin/$id/minka"
+        note "deleted the unstripped copy of build ${id:0:12}"
+    fi
+done
+
+dir=$state/profiles/$tk
+mkdir -p "$dir"
+newest=$(find "$dir" -maxdepth 1 -name 'minka-*.prof' -printf '%T@ %p\n' | sort -rn | sed -n '1s/^[^ ]* //p')
+if [ -n "$newest" ] && [ $(($(date +%s) - $(stat -c %Y "$newest"))) -lt $((max_age_days * 86400)) ]; then
+    printf '%s\n' "$newest"
+    exit 0
+fi
+
+# Called as `fresh || ...`, which turns set -e off inside it: every step that
+# can fail is checked, so that a failed merge never names a missing file.
+fresh() {
+    if [ "${#inputs[@]}" -eq 0 ]; then
+        return 1
+    fi
+    if [ -z "$newest" ] && [ "$samples" -lt "$min_samples" ]; then
+        note "$samples samples for this compiler so far; the first profile waits for $min_samples"
+        return 1
+    fi
+    if ! command -v llvm-profdata > /dev/null; then
+        note "llvm-profdata is not installed (package llvm); no new profile"
+        return 1
+    fi
+    local sum new
+    # Not local: the EXIT trap reads it after this has returned.
+    tmp=$(mktemp -d "$state/snapshot.XXXXXX") || return 1
+    trap 'rm -rf -- "$tmp"' EXIT
+    if ! llvm-profdata merge --sample --extbinary "${inputs[@]}" -o "$tmp/merged.prof"; then
+        note "merging the raw profiles failed; no new profile"
+        return 1
+    fi
+    sum=$(sha256sum < "$tmp/merged.prof") || return 1
+    new=$dir/minka-${sum:0:12}.prof
+    # The same data as the newest snapshot: that one stays, untouched.
+    if [ ! -e "$new" ]; then
+        mv -- "$tmp/merged.prof" "$new" || return 1
+        note "new profile $new: ${#inputs[@]} builds, $samples samples"
+    fi
+    newest=$new
+}
+fresh || true
+# Only a file that is there: rustc refuses to start without it.
+[ -z "$newest" ] || [ ! -f "$newest" ] || printf '%s\n' "$newest"
