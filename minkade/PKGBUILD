@@ -156,16 +156,39 @@ check() {
 	cd "$_minkade"
 	export RUSTUP_TOOLCHAIN=stable
 	unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+	# gpuwatchdog's suite is here because the package is how its code reaches
+	# a root service that can end the browser: no package is built with that
+	# suite failing. It runs against a machine that exists in memory, so it
+	# signals nothing, notifies nobody and needs no root.
 	if [ "$_autofdo" != 1 ]; then
-		SOURCE_DATE_EPOCH=$_source_date_epoch cargo test --frozen --release -p minka-syu -p minka-syu-gui
+		SOURCE_DATE_EPOCH=$_source_date_epoch cargo test --frozen --release -p minka-syu -p minka-syu-gui -p gpuwatchdog
 		return
 	fi
 	# build()'s flags, so that the tests reuse the crates it compiled: with
 	# other rustflags cargo would compile all of them again, beside these.
-	SOURCE_DATE_EPOCH=$_source_date_epoch cargo test --frozen --release -p minka-syu -p minka-syu-gui \
+	SOURCE_DATE_EPOCH=$_source_date_epoch cargo test --frozen --release -p minka-syu -p minka-syu-gui -p gpuwatchdog \
 		--config "$(_autofdo_rustflags "$(cat "$srcdir/autofdo-profile" 2> /dev/null)")"
 }
 
 package() {
 	"$_minkade/packaging/stage-usr.sh" "$pkgdir" "$_minkade/target/release/minka"
+
+	# The GPU watchdog (tools/gpuwatchdog) is one of minka's apps, and a root
+	# service where the rest belong to the session. Its unit, and the hook
+	# that restarts it after an upgrade, are installed here and not by
+	# stage-usr.sh, so the tarball for testers carries neither: a unit that
+	# signals a process named floorp is not one to leave an `enable` away on
+	# other people's machines. Nothing is enabled here either.
+	#
+	# The unit starts /usr/bin/gpuwatchdog, the link stage-usr.sh makes for
+	# the name in minka's table. A package without it would install a unit
+	# that fails to start every five seconds, so there is none.
+	if [ ! -L "$pkgdir/usr/bin/gpuwatchdog" ]; then
+		echo "error: minka has no app named gpuwatchdog (minka/src/main.rs), which gpuwatchdog.service starts" >&2
+		return 1
+	fi
+	install -Dm644 "$_minkade/tools/gpuwatchdog/dist/gpuwatchdog.service" \
+		"$pkgdir/usr/lib/systemd/system/gpuwatchdog.service"
+	install -Dm644 "$startdir/gpuwatchdog-restart.hook" \
+		"$pkgdir/usr/share/libalpm/hooks/70-minkade-gpuwatchdog.hook"
 }

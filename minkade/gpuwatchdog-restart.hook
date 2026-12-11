@@ -1,0 +1,27 @@
+# Restarts the GPU watchdog after a minkade upgrade, so that the root service
+# runs the code that is installed. Without this it would keep the old,
+# unlinked /usr/bin/minka until its next start, which is a reboot or a crash:
+# a moment nobody chose and nobody is watching.
+#
+# Installed as /usr/share/libalpm/hooks/70-minkade-gpuwatchdog.hook, which
+# sorts after systemd's own 30-systemd-daemon-reload-system.hook: when the
+# upgrade brought a new unit file, the manager has read it by now.
+#
+# Only a watchdog that runs the package's minka is restarted. One that is
+# stopped, or missing, or that still runs the Python script from
+# /usr/local/bin, is left as it is, and the hook says nothing. A downgrade is
+# an upgrade to pacman, so it restarts the watchdog on the older code too.
+#
+# What a restart costs: the watchdog forgets how long GPUActive has been above
+# a line, so an upgrade during a plateau puts a warning off by up to 60 s and
+# the critical stage by up to 15 s, and it forgets the 300 s cooldown.
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = minkade
+
+[Action]
+Description = Restarting the GPU watchdog, if it runs this package's minka...
+Depends = systemd
+When = PostTransaction
+Exec = /usr/bin/sh -c 'pid=$(systemctl show -P MainPID gpuwatchdog.service 2>/dev/null) || exit 0; case "$(readlink "/proc/${pid:-0}/exe" 2>/dev/null)" in "/usr/bin/minka"|"/usr/bin/minka (deleted)") exec systemctl restart gpuwatchdog.service ;; esac; exit 0'
