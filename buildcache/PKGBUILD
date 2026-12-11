@@ -1,0 +1,104 @@
+# Maintainer: Sophie <goldsnakeking@gmail.com>
+# Contributor: Chocobo1 <chocobo1 AT archlinux DOT net>
+#
+# buildcache, the compiler cache that ~/.cargo/config.toml names as cargo's
+# rustc-wrapper. Packaged like the AUR's buildcache (Chocobo1), with one fix.
+# It replaces the AUR package under the same name.
+#
+# WHY: buildcache 0.33.2's Rust wrapper aborts (SIGABRT) on any rustc command
+# line with a bare -O or -g. rust-analyzer passes one on every workspace load
+# ("cargo rustc -Z unstable-options --print cfg --target <triple> -- -O", once
+# per linked project), so each load left a core dump per project: 414 of them
+# were in /var/lib/systemd/coredump on 28/11/2026, the oldest from 25/11. For
+# GitComet it also lost the target_feature cfgs of -Ctarget-cpu=x86-64-v3:
+# rust-analyzer then runs rustc --print cfg itself, without cargo, and so
+# without the rustflags in GitComet/.cargo/config.toml.
+# rust-wrapper-bare-O-g.patch has the cause and the fix. Not reported upstream
+# yet; upstream master (cfcc76b) still has the bug.
+#
+# WHAT DIFFERS FROM THE AUR PACKAGE
+#
+# - The patch, which also extends upstream's Rust wrapper test script.
+# - check() runs upstream's unit tests and that script. The AUR leaves its
+#   check() empty.
+# - prepare() deletes the previous CMake build. minkarepo runs makepkg without
+#   -C, so src/ keeps it otherwise.
+# - No optdepends on lua: buildcache embeds Lua 5.4.6 (src/third_party), and
+#   nothing it installs runs the system lua.
+# - depends= also names libcrypto.so, which makepkg turns into the soname the
+#   binary links (libcrypto.so=4-64). An OpenSSL soname bump then stops at a
+#   pacman dependency error instead of leaving cargo's rustc-wrapper unable to
+#   start, which would fail every cargo build.
+# - arch is x86_64 only.
+# - pkgrel is 2, one above the AUR's 0.33.2-1, so pacman -Syu replaces it.
+#
+# A rebuild links OpenSSL 4 (libcrypto.so.4). The AUR build installed here
+# (7/10/2026) links libcrypto.so.3, which only openssl-3 provides now.
+#
+# TO BUMP: set pkgver and pkgrel=1, run updpkgsums, and check that the patch
+# still applies. Drop it once a release contains the fix: either -O and -g are
+# no longer {CODE_GEN, NO} in src/wrappers/rust_wrapper.cpp, or its CODE_GEN
+# case checks for an empty list before reading argument[0]. minkarepo cannot
+# watch this package: its tag check reads GitHub, and the GitHub mirror
+# (mbitsnbites/buildcache) stopped at v0.28.4. Releases:
+# https://gitlab.com/bits-n-bites/buildcache/-/tags
+
+pkgname=buildcache
+pkgver=0.33.2
+pkgrel=2
+pkgdesc='An advanced compiler accelerator'
+arch=(x86_64)
+url='https://gitlab.com/bits-n-bites/buildcache'
+license=(Zlib)
+depends=(
+  glibc
+  libgcc
+  libstdc++
+  openssl
+  libcrypto.so
+)
+makedepends=(cmake)
+source=(
+  "$pkgname-$pkgver.tar.gz::https://gitlab.com/bits-n-bites/buildcache/-/archive/v$pkgver/buildcache-v$pkgver.tar.gz"
+  rust-wrapper-bare-O-g.patch
+)
+sha256sums=('e5fb699473fda1a4aeff4d8bf15103b18bfc10154d41cc3a00e00ca80addb747'
+            '157b63eb5cbdf1b389161dfd470f0fa10291b189ed3221ea5b1d919ac87f6b92')
+
+prepare() {
+  # makepkg extracts the tarball again on every run, over the previous tree,
+  # so the files the patch changes are pristine again. That holds while the
+  # patch only changes files the tarball has: one it added would survive and
+  # make patch -N stop. The build directory is not part of the tarball, so it
+  # is removed here.
+  rm -rf build
+
+  cd "$pkgname-v$pkgver"
+  patch -Np1 -i ../rust-wrapper-bare-O-g.patch
+}
+
+build() {
+  cmake \
+    -B build \
+    -S "$pkgname-v$pkgver/src" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+check() {
+  ctest --test-dir build --output-on-failure
+
+  # Upstream's system tests for the Rust wrapper. They run the binary just
+  # built against a fake rustc, with a private cache in a temporary directory,
+  # and include the case the patch fixes. The binary keeps its name: a
+  # buildcache whose file is named anything else wraps itself as the
+  # compiler and starts itself again without end.
+  WRAPPER=buildcache BUILDCACHE="$srcdir/build/buildcache" \
+    bash "$pkgname-v$pkgver/test_scripts/run_rust_wrapper_tests.sh"
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/" "$pkgname-v$pkgver/LICENSE"
+}

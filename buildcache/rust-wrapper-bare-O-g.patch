@@ -1,0 +1,89 @@
+rust wrapper: treat bare -O and -g as plain flags
+
+The option table classified rustc's bare -O and -g as CODE_GEN ("-C KEY=VALUE")
+options that take no argument. The CODE_GEN case splits the argument on '=' and
+reads the first element, and an empty argument splits into an empty list, so
+every rustc command line with a bare -O or -g read past the end of a vector
+(rust_wrapper.cpp, the "extra-filename" compare). Built with
+-D_GLIBCXX_ASSERTIONS, as Arch's makepkg does, that aborts with SIGABRT; without
+it, it is undefined behaviour.
+
+rust-analyzer hits it on every workspace load: it asks for the target's cfg with
+"cargo rustc -Z unstable-options --print cfg --target <triple> -- -O", once per
+linked project.
+cargo itself never passes a bare -O or -g (it uses -C opt-level and
+-C debuginfo), so ordinary builds are unaffected, but RUSTFLAGS="-O" or "-g"
+would crash every compile.
+
+-O and -g become OPAQUE: hashed as written, like -v and --verbose.
+A command with either could never get past the crash before, so no existing
+cache entry changes and HASH_VERSION stays.
+
+The test script gains a --print cfg answer in the fake rustc, two canonical-hash
+cases (adding -O, and -g instead of -O, must not hit) and the crash case itself.
+Bug present since v0.29.0 (fe8a07b, 24/2/2024) and on master cfcc76b.
+
+diff --git a/src/wrappers/rust_wrapper.cpp b/src/wrappers/rust_wrapper.cpp
+index fda38ee..ab86d55 100644
+--- a/src/wrappers/rust_wrapper.cpp
++++ b/src/wrappers/rust_wrapper.cpp
+@@ -99,8 +99,10 @@ void get_option_type(const std::string& argument, option_info_t& option_info) {
+           {"--edition", {OPAQUE, YES}},
+           {"--emit", {option_type_t::EMIT, YES}},
+           {"--print", {UNHANDLED, YES}},
+-          {"-g", {CODE_GEN, NO}},
+-          {"-O", {CODE_GEN, NO}},
++          // Shorthands for "-C debuginfo" and "-C opt-level" values, but without the "KEY=VALUE"
++          // argument that the CODE_GEN case splits, so they are hashed as written.
++          {"-g", {OPAQUE, NO}},
++          {"-O", {OPAQUE, NO}},
+           {"-o", {UNSUPPORTED, YES}},
+           {"--out-dir", {option_type_t::OUT_DIR, YES}},
+           {"--explain", {UNHANDLED, YES}},
+diff --git a/test_scripts/run_rust_wrapper_tests.sh b/test_scripts/run_rust_wrapper_tests.sh
+index 846add3..4e60583 100755
+--- a/test_scripts/run_rust_wrapper_tests.sh
++++ b/test_scripts/run_rust_wrapper_tests.sh
+@@ -165,6 +165,12 @@ if [[ "${prevprev}" == "--print" && "${prev}" == "file-names" ]]; then
+   exit 0
+ fi
+ 
++# Configuration query, which rust-analyzer makes through "cargo rustc --print cfg -- -O".
++if [[ "${prevprev}" == "--print" && "${prev}" == "cfg" ]]; then
++  echo 'target_os="linux"'
++  exit 0
++fi
++
+ if [[ ${emit_dep_info} -eq 1 ]]; then
+   # Emit Makefile style dep-info, with an environment dependency record. Like real rustc, an
+   # unset variable is recorded without '=' (which is distinct from an empty value).
+@@ -404,6 +410,12 @@ expect_canonical_miss "A changed --edition must not hit" \
+ expect_canonical_miss "A changed lint level must not hit" \
+   '-D warnings' '-A warnings'
+ 
++expect_canonical_miss "Adding -O must not hit" \
++  '' '-O'
++
++expect_canonical_miss "-g instead of -O must not hit" \
++  '-O' '-g'
++
+ if only_for_wrapper buildcache \
+   "sccache sorts externs and omits the logical crate name too, so it shares this defect"; then
+   echo "Test: Swapped extern crate names must not hit"
+@@ -628,4 +640,16 @@ if only_for_wrapper buildcache \
+   done
+ fi
+ 
++echo "Test: A configuration query with -O or -g is passed on to the compiler"
++
++# -O and -g take no value. Read as "-C KEY=VALUE" options, their empty value split into an empty
++# list that was then indexed, which crashed the wrapper on every such query (rust-analyzer makes
++# one per workspace load, through "cargo rustc --print cfg -- -O").
++for flag in -O -g; do
++  output="$(cd "${WORK_DIR}" && "${WRAPPER_EXE}" "${FAKE_BIN}/rustc" "${flag}" --print cfg)" ||
++    fail "the wrapper failed on ${flag} --print cfg"
++  [[ "${output}" == 'target_os="linux"' ]] ||
++    fail "the wrapper changed the output of ${flag} --print cfg: ${output}"
++done
++
+ echo "PASS"

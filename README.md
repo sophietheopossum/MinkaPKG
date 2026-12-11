@@ -136,6 +136,7 @@ without an `upstream` file is simply not tracked.
 | Directory | Upstream | Notes |
 |---|---|---|
 | `bs-manager-bin` | [Zagrios/bs-manager](https://github.com/Zagrios/bs-manager) | **Fixed repack of the AUR package of the same name.** Beat Saber version, map and mod manager, from upstream's `.rpm`. In the AUR build, Download does nothing: makepkg strips the bundled `DepotDownloader`, a .NET single-file program whose payload sits after the ELF image, and it then exits with code 159. This one sets `options=('!strip')`, runs the helper in `check()`, depends on the OpenSSL 3 library (the helper does not load OpenSSL 4) and adds `/usr/bin/bs-manager`. The PKGBUILD header has the measurements. |
+| `buildcache` | [bits-n-bites/buildcache](https://gitlab.com/bits-n-bites/buildcache) | **Fixed rebuild of the AUR package of the same name.** The compiler cache that `~/.cargo/config.toml` names as cargo's `rustc-wrapper`. 0.33.2's Rust wrapper aborts on any rustc command line with a bare `-O` or `-g`, and rust-analyzer passes one on every workspace load (`cargo rustc --print cfg -- -O`), so each load left a core dump per linked project. `rust-wrapper-bare-O-g.patch` fixes it, and `check()` runs upstream's unit tests and its Rust wrapper tests, which the patch extends. Its version is `0.33.2-2`, one above the AUR's. It has no `upstream` file: minkarepo reads tags from GitHub, and buildcache's GitHub mirror stopped at v0.28.4. |
 | `firestorm-novlc` | [firestormviewer.org](https://www.firestormviewer.org) | Second Life / OpenSim viewer, built without LVC. Carries five local patches (fortify, config dir, GCC 16 SFINAE, WebRTC multiple-definition, SLURL handoff). |
 | `floorp` | [Floorp-Projects/Floorp](https://github.com/Floorp-Projects/Floorp) | **Patched fork of the AUR package.** Floorp 12.17.1 will not configure: its branding sets `MOZ_APP_VENDOR` through confvars, but upstream mozilla-central made that a `project_flag` (settable only via `imply_option`), so configure dies with `InvalidOptionError`. `0002-vendor-must-be-implied-not-confvars.patch` drops the confvars assignment and moves the value to the `imply_option` in `browser/moz.configure`, which keeps the vendor as "Ablaze" — deleting the line alone would silently make it "Mozilla" and move the profile path. It must be a `.patch`, not a `sed` early in `prepare()`: the branding is rsynced in from `.github/assets/branding/` at the top of `prepare()`, and the patch loop deliberately runs after it. |
 | `floorp-dev` | [Floorp-Projects/Floorp](https://github.com/Floorp-Projects/Floorp) | Fileless metapackage holding the runtime and build dependencies for a local Floorp checkout. It neither depends on nor provides `floorp`, and installs no browser files. |
@@ -148,8 +149,9 @@ without an `upstream` file is simply not tracked.
 
 ## Building a package that is also in the AUR
 
-`floorp`, `bs-manager-bin` and `lib32-libcaca` share their `pkgname` with
-an AUR package, so the local build shadows it once `[minka]` is configured.
-That is intended — but `CheckAURUpdates` still queries the real AUR, so
-pamac may offer the unpatched AUR version as an "update". Rebuild from here
-rather than accepting it, or rename the package if that ever becomes annoying.
+`floorp`, `bs-manager-bin`, `buildcache` and `lib32-libcaca` share their
+`pkgname` with an AUR package, so the local build shadows it once
+`[minka]` is configured. That is intended — but `CheckAURUpdates` still
+queries the real AUR, so pamac may offer the unpatched AUR version as an
+"update". Rebuild from here rather than accepting it, or rename the package if
+that ever becomes annoying.
