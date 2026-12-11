@@ -57,16 +57,28 @@ pkgver() {
 	fi
 }
 
+# makepkg sets SOURCE_DATE_EPOCH to its own start time, so every run has a new
+# value. The build scripts of wayland-backend, libmimalloc-sys,
+# libsqlite3-sys, libspa, libspa-sys (all through cc) and xwayland-satellite
+# (vergen) watch it. Each publish therefore ran them again and recompiled
+# everything above them, smithay and the rest of the Wayland stack included,
+# even with nothing changed. cargo gets this fixed value instead. It is set on
+# the cargo commands only: makepkg stamps the package's file times and
+# builddate with its own value, and those stay as they are. Nothing here
+# embeds the date: satellite's vergen emits only git describe, and C code
+# reading __DATE__ would see 1/1/2026.
+_source_date_epoch=1767225600
+
 build() {
 	cd "$_minkade"
 	export RUSTUP_TOOLCHAIN=stable
-	cargo build --frozen --release -p minka
+	SOURCE_DATE_EPOCH=$_source_date_epoch cargo build --frozen --release -p minka
 }
 
 check() {
 	cd "$_minkade"
 	export RUSTUP_TOOLCHAIN=stable
-	cargo test --frozen --release -p minka-syu -p minka-syu-gui
+	SOURCE_DATE_EPOCH=$_source_date_epoch cargo test --frozen --release -p minka-syu -p minka-syu-gui
 }
 
 package() {
