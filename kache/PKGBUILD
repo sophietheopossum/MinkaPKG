@@ -1,0 +1,358 @@
+# Maintainer: Sophie <goldsnakeking@gmail.com>
+# Contributor: KokaKiwi <kokakiwi+aur@kokakiwi.net>
+# Contributor: Kunobi Ninja <feedback@kunobi.ninja>
+#
+# kache, a content-addressed build cache that runs as cargo's rustc-wrapper
+# (and as a C/C++ compiler launcher), with a daemon of its own. Packaged like
+# the AUR's kache (KokaKiwi, co-maintained by upstream's kunobi account), with
+# check() fixed. It replaces the AUR package under the same name.
+#
+# WHY: the AUR's 2.4.0-1 does not build here. Its check() fails one lib test,
+# index_residency::tests::evicted_pages_are_read_back ("5790 passed; 1 failed;
+# 47 ignored" in the paru run of 29/11/2026). The test writes a 1 MiB file in
+# tempfile's directory ($TMPDIR, else /tmp), drops its pages with
+# posix_fadvise(POSIX_FADV_DONTNEED) and asserts that mincore then reports some
+# missing (src/index_residency.rs:878, "the dropped pages are missing").
+# makepkg leaves TMPDIR unset, and /tmp is tmpfs, where the pages are the
+# file's only copy: DONTNEED returns 0 and drops nothing. Measured 29/11/2026:
+# the test failed 10 runs of 10 with TMPDIR unset, on /tmp and on /dev/shm, and
+# passed 10 of 10 with TMPDIR on bcachefs; a probe doing the same steps saw 256
+# of 256 pages stay resident on tmpfs and 0 of 256 on bcachefs. Not reported
+# upstream yet. No commit on main after v2.4.0 touches the file.
+#
+# The "error[E0308]: mismatched types" and "incremental compilation: could not
+# create session directory lock file" lines in that log are not build errors:
+# a fake rustc in
+# wrapper::tests::adaptive_compile_resets_rustc_state_only_after_an_abnormal_exit
+# prints them, and that test passes.
+#
+# Moving the whole suite to disk fails too. With TMPDIR on bcachefs, that test
+# passes and 45 others fail ("5746 passed; 45 failed"), and all 45 pass with
+# TMPDIR on /tmp. 28 fail because bcachefs keeps marking a file's extents
+# shared after its reflinked copy is deleted, 15 because bcachefs is not in
+# kache's table of local filesystems (both under ON BCACHEFS below), one
+# (wrapper_config::tests::status_line_reports_cargo_config_source) because a
+# TMPDIR under $HOME lets kache find ~/.cargo/config.toml, which names
+# buildcache, and one is flaky (it passed 20 of 20 alone). minkarepo's TMPDIR
+# is on disk under ~/.cache, so the AUR's check() would fail those there.
+#
+# Past the lib tests, cargo then runs kache's 57 integration test binaries,
+# which the paru build never reached. Here 10 tests in 3 of them failed
+# (29/11/2026), for two reasons that are about this machine, not the build:
+#
+# - nvcc_cuda_toolchain_test, 7 of 8. With nvcc on PATH these tests run the
+#   real CUDA toolkit (13.5 here). Arch's cuda package sets
+#   NVCC_CCBIN=/usr/bin/g++ in /etc/profile.d/cuda.sh, and nvcc --dryrun then
+#   names the host compiler as "/usr/bin"/g++, quotes included. kache takes
+#   that token as the program (find_nvcc_host_compiler in src/probe/mod.rs),
+#   cannot run it, and passes every nvcc compile through uncached (the reason
+#   in kache's report: uncacheable|running `"/usr/bin"/g++ --version`). With
+#   NVCC_CCBIN unset, nvcc names plain gcc and all 8 pass. That is a kache bug
+#   for CUDA builds in a login shell here. Not reported upstream yet.
+# - engine_bootstrap_test (2: trusted_linux_frontend_..., killing_a_client_...)
+#   and native_compiler_cache_test (1). They need kache's daemon to run a
+#   compiler for its client, which it does only when the two processes match,
+#   security label included (/proc/<pid>/attr/current,
+#   src/daemon_execution_linux.rs). This kernel's LSMs
+#   (capability,landlock,lockdown,yama,bpf) give no label: the read fails with
+#   EINVAL, and the daemon declines ("compiler process isolation requires
+#   local execution" in its debug log). That is by design: the docs
+#   (how-it-works/architecture.mdx, "Process restrictions") say the client
+#   then uses its local engine, upstream keeps a fault injector for exactly
+#   this kernel (tests/fixtures/proc-attr-unavailable.c), and its unit tests
+#   ask first (native_execution_available(), trusted_execution_available()
+#   in src/daemon_execution.rs) and skip or expect the refusal. These three
+#   do not ask. So on this kernel kache's daemon never runs a compile for a
+#   client, with trust_daemon_execution or without (both tried by hand): every
+#   compile runs in the client's own kache-engine.
+#
+# WHAT DIFFERS FROM THE AUR PACKAGE
+#
+# - check() runs the suite with TMPDIR in /tmp, as the AUR's does under
+#   makepkg, minus that one test, which it then runs alone with TMPDIR on disk
+#   under $srcdir, where its pages can be dropped. Before either run it lists
+#   the tests and stops if that one, or a delegation test it would skip, no
+#   longer exists, so a release that renames one stops the build instead of
+#   skipping it unseen.
+# - check() unsets NVCC_CCBIN for the tests, so the nvcc tests run against the
+#   real toolkit with nvcc's default host compiler.
+# - check() skips the three delegation tests (_delegation_tests) only while
+#   /proc/self/attr/current cannot be read. With AppArmor or SELinux on they
+#   run.
+# - check() passes --no-fail-fast, so a failing test binary does not keep the
+#   rest from running.
+# - check() stops the kache processes the tests leave running. One test
+#   (shim_diagnostics_test's
+#   init_detects_projected_fallback_loops_and_real_overrides_repair_both_tools)
+#   starts a daemon and never stops it, and the daemon's idle timeout is off by
+#   default: after the first build here it ran on in minkarepo's scope and put
+#   its cache back in /tmp after check() had removed it.
+# - check() builds the tests first with makepkg's TMPDIR (minkarepo's is on
+#   disk), so rustc's temporary files stay off tmpfs. Only what the tests write
+#   at run time goes to /tmp, in /tmp/kache-check-$UID, which check() removes
+#   afterwards, failed or not, and again before it starts, in case a killed
+#   build left one behind.
+# - The tests and `kache completions` run with HOME and the XDG dirs inside
+#   $srcdir or that /tmp directory, and without the caller's KACHE_* settings
+#   (_isolated). The AUR's check() wrote ~/.cache/kache/probes and an empty
+#   ~/.config/kunobi into the real home, and every kache CLI command,
+#   completions included, opens $XDG_CACHE_HOME/kache/kache.log.
+#   ~/.cache/kache is kache's default store. CARGO_HOME stays the caller's, for
+#   the crates prepare() fetched.
+# - check() sets GIT_CEILING_DIRECTORIES, so a test that runs git below
+#   $srcdir cannot find the MinkaPKG checkout around it.
+# - build() and check() run with no rustc-wrapper. ~/.cargo/config.toml names
+#   one (buildcache now, kache once adopted), and the package that is cargo's
+#   wrapper should not be built through the wrapper it may be replacing. For
+#   the same reason /usr/lib/kache is taken out of PATH and RUSTDOC is plain
+#   rustdoc: kache's docs tell makepkg users to put that shim farm first in
+#   PATH and to point build.rustdoc at its rustdoc link, which would send
+#   cargo, the C compiles in the tests and the doc-tests through the
+#   installed kache even with no wrapper set.
+# - optdepends= names git: kache runs it to find worktrees and clean targets
+#   (src/worktree_discovery.rs, target_cleanup.rs), and does without it.
+# - /usr/lib/kache also has rustdoc. The AUR, the AUR's kache-bin and
+#   upstream's own kache-git PKGBUILD link 7 names; v2.4.0's SHIM_NAMES
+#   (crates/kache-shims/src/farm.rs) has 8, and upstream's .deb builds its farm
+#   from that list. check() fails if _shims and that list differ.
+# - depends= adds glibc: all four binaries link libc.so.6 as well as
+#   libgcc_s.so.1, and kache-engine also libm.so.6.
+#
+# ON BCACHEFS (her / and ~/.cache; found in the same runs, nothing here
+# changes it):
+# - kache stores blobs by reflink (FICLONE), and bcachefs keeps reporting a
+#   file's extents as shared after the reflinked copy is deleted (filefrag -v,
+#   still so 8 minutes later). kache's GC then takes every blob it ever cloned
+#   for one a live file still holds, and with the defaults a size sweep does
+#   not evict those, so local_max_size does not bound them.
+#   KACHE_GC_EVICT_SHARED=1 (cache.gc_evict_shared = true) skips that probe.
+# - bcachefs (0xca451a4e) is not in kache's table of local filesystems
+#   (crates/kache-fs/src/volume.rs). That keeps unit pruning, target removal
+#   under disk pressure and stale incremental.kache-auto pruning off on it.
+#   It does NOT stop the two deleting defaults that never ask: removing a
+#   target dir a day after its workspace is gone
+#   (auto_clean_orphaned_targets) and remove_dir_all of the whole
+#   target/<profile>/incremental after each compile kache handles and in GC
+#   (clean_incremental). Cache-entry eviction below 10 GiB free also runs.
+#   Her ~/.config/kache/config.toml turns every target cleanup off.
+# - kache uses a systemd user unit only if it can parse the user manager's
+#   whole environment (src/service/systemd_environment.rs). Hers holds
+#   QT_QPA_PLATFORM=$'wayland;xcb', which it cannot, so it never starts the
+#   unit and each daemon starts inside whichever build needed one. Hence no
+#   unit here and daemon_idle_timeout_secs in her config. Also, the unit
+#   counts as kache's only in its stock text: any MemoryMax line or drop-in
+#   makes it foreign.
+#
+# (The two bullets above were corrected on 29/11/2026 after the package was
+# built; the package is unchanged.)
+#
+# TO BUMP: set pkgver and pkgrel=1, run updpkgsums, and build. If check() says
+# a test it names no longer exists, find what became of it (for _disk_test,
+# in src/index_residency.rs) and update _disk_test or _delegation_tests. The split can go once that test checks its
+# filesystem first, as its sibling a_pass_looks_at_the_index_and_its_log does
+# with reads_without_waiting(). The same for _delegation_tests once they ask
+# native_execution_available() as the unit tests do, and for the NVCC_CCBIN
+# line once find_nvcc_host_compiler drops nvcc's quotes. If check() says the
+# shim names changed, copy upstream's list into _shims. Upstream releases
+# every 3-4 days: https://github.com/kunobi-ninja/kache/releases
+
+pkgname=kache
+pkgver=2.4.0
+pkgrel=1
+pkgdesc='Zero-copy, content-addressed build cache for Rust, C/C++ and more'
+url='https://kunobi.ninja/docs/kache'
+license=('Apache-2.0')
+arch=('x86_64')
+depends=('glibc' 'libgcc')
+optdepends=('git: worktree discovery and target cleanup')
+makedepends=('cargo')
+checkdepends=('git')
+options=('!debug' '!lto')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/kunobi-ninja/kache/archive/v$pkgver.tar.gz")
+sha256sums=('a04617f36fb1a1acb15c17adb9c2859c8bca8d6846a2ae0c9e74b4e8bebe4c6a')
+b2sums=('73226850cf3cce0d7b2592f11fcdc01c8d88c0ebcf0d225a20da3eaac0dd13d1098d7f8f4a8d8bf570b7a4f87abab29fd1c9c57512858b9662477b8dd462956a')
+
+export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-stable}
+# Upstream's release profile sets lto = "fat" (OOM-kills the build); `!lto` only covers C flags.
+export CARGO_PROFILE_RELEASE_LTO=thin
+# No rustc-wrapper for this package, and no kache shims: see the header.
+export RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= RUSTDOC=rustdoc
+PATH=$(tr : '\n' <<<"$PATH" | grep -vE '/lib/kache(/shims)?/?$' | paste -sd:)
+
+# The one test that needs a TMPDIR whose clean pages can be dropped.
+_disk_test=index_residency::tests::evicted_pages_are_read_back
+# The tests that need kache's daemon to run a compiler for its client, which
+# it declines on a kernel that reports no security label: see the header.
+_delegation_tests=(
+  trusted_linux_frontend_keeps_native_children_and_reports_execution_separately
+  killing_a_client_stops_its_native_compiler
+  native_clang_cl_restores_objects_and_runs_through_a_warm_daemon
+)
+# The shim farm in /usr/lib/kache: SHIM_NAMES in crates/kache-shims/src/farm.rs.
+_shims=(cc c++ gcc g++ clang clang++ cargo rustdoc)
+
+# Runs "$@" with HOME and the XDG dirs in $1 and none of the caller's KACHE_*
+# settings: see the header.
+_isolated() {
+  local home=$1 v
+  local -a drop=()
+  shift
+  for v in $(compgen -A export KACHE_ || true); do
+    drop+=(-u "$v")
+  done
+  mkdir -p "$home"
+  env "${drop[@]}" \
+    CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+    HOME="$home" XDG_CACHE_HOME="$home/.cache" XDG_CONFIG_HOME="$home/.config" \
+    XDG_DATA_HOME="$home/.local/share" XDG_STATE_HOME="$home/.local/state" \
+    "$@"
+}
+
+# Stops every process whose executable lies under one of the given
+# directories: the daemons the tests leave running (see the header).
+_stop_leftovers() {
+  local exe pid path dir i alive
+  local -a left=()
+  for exe in /proc/[0-9]*/exe; do
+    path=$(readlink "$exe" 2>/dev/null || true)
+    for dir in "$@"; do
+      if [[ $path == "$dir"/* ]]; then
+        pid=${exe#/proc/}
+        left+=("${pid%/exe}")
+      fi
+    done
+  done
+  ((${#left[@]})) || return 0
+  warning "stopping kache processes the tests left running: ${left[*]}"
+  kill "${left[@]}" 2>/dev/null || true
+  for i in {1..50}; do
+    alive=0
+    for pid in "${left[@]}"; do
+      if [[ -e /proc/$pid ]]; then
+        alive=1
+      fi
+    done
+    ((alive)) || return 0
+    sleep 0.1
+  done
+  kill -KILL "${left[@]}" 2>/dev/null || true
+}
+
+# Some test trees hold read-only files.
+_remove() {
+  chmod -R u+w -- "$@" 2>/dev/null || true
+  rm -rf -- "$@"
+}
+
+prepare() {
+  cd "$pkgname-$pkgver"
+
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+
+  CARGO_TARGET_DIR=target \
+    cargo build --frozen --release -p kache
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+
+  local names
+  names=$(sed -n '/^pub const SHIM_NAMES/,/\];/p' crates/kache-shims/src/farm.rs |
+    grep -o '"[^"]*"' | tr -d '"' | xargs)
+  if [[ $names != "${_shims[*]}" ]]; then
+    error "upstream's shim names are now: ${names:-?} (_shims: ${_shims[*]})"
+    return 1
+  fi
+
+  local test_env=(
+    -u NVCC_CCBIN
+    CARGO_TARGET_DIR=target CARGO_NET_OFFLINE=true CARGO_PROFILE_TEST_DEBUG=0
+    KACHE_TEST_USE_CARGO_BIN_EXE=1 GIT_CEILING_DIRECTORIES="$srcdir"
+  )
+  local skips=(--skip "$_disk_test") t
+  if ! cat /proc/self/attr/current >/dev/null 2>&1; then
+    warning "/proc/self/attr/current is unreadable, so kache's daemon runs no compiles for clients: skipping ${_delegation_tests[*]}"
+    for t in "${_delegation_tests[@]}"; do
+      skips+=(--skip "$t")
+    done
+  fi
+
+  local check_dir=$srcdir/check tmpfs_dir=/tmp/kache-check-$UID rc=0
+  _remove "$check_dir" "$tmpfs_dir"
+  _isolated "$check_dir/build-home" env "${test_env[@]}" \
+    cargo test --frozen -p kache --no-run
+
+  # Every test named above must still exist, or a rename would go unseen.
+  local listed
+  listed=$(_isolated "$check_dir/build-home" env "${test_env[@]}" \
+    cargo test --frozen -p kache --lib --tests -- --list)
+  for t in "$_disk_test" "${_delegation_tests[@]}"; do
+    if ! grep -qxF "$t: test" <<<"$listed"; then
+      error "test $t no longer exists: see TO BUMP"
+      return 1
+    fi
+  done
+
+  # 1. Everything but $_disk_test, with TMPDIR in /tmp (tmpfs here). Run on
+  # bcachefs instead, 45 tests fail: see the header.
+  mkdir -p "$tmpfs_dir/tmp"
+  if [[ ! -O $tmpfs_dir ]]; then
+    error "$tmpfs_dir belongs to someone else"
+    return 1
+  fi
+  _isolated "$tmpfs_dir/home" env "${test_env[@]}" TMPDIR="$tmpfs_dir/tmp" \
+    ./scripts/with-test-resources.sh cargo test --frozen -p kache --no-fail-fast \
+    -- --exact "${skips[@]}" || rc=$?
+  _stop_leftovers "$PWD/target/debug" "$tmpfs_dir"
+  _remove "$tmpfs_dir"
+  ((rc == 0)) || return "$rc"
+
+  # 2. $_disk_test alone, with TMPDIR on disk: tmpfs cannot drop the pages.
+  mkdir -p "$check_dir/tmp"
+  if [[ $(stat -f -c %T "$check_dir/tmp") == tmpfs ]]; then
+    error "$_disk_test needs a TMPDIR off tmpfs, and $srcdir is on tmpfs"
+    return 1
+  fi
+  _isolated "$check_dir/home" env "${test_env[@]}" TMPDIR="$check_dir/tmp" \
+    ./scripts/with-test-resources.sh cargo test --frozen -p kache --lib \
+    -- --exact "$_disk_test" >"$check_dir/disk-test.log" 2>&1 || rc=$?
+  _stop_leftovers "$PWD/target/debug"
+  cat "$check_dir/disk-test.log"
+  ((rc == 0)) || return "$rc"
+  if ! grep -qxF "test $_disk_test ... ok" "$check_dir/disk-test.log"; then
+    error "$_disk_test did not run: renamed or removed? See TO BUMP"
+    return 1
+  fi
+  _remove "$check_dir"
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+
+  install -Dm0755 -t "$pkgdir/usr/bin" \
+    target/release/kache target/release/kache-engine \
+    target/release/kache-clang-cl target/release/kache-cl
+
+  local shell
+  for shell in bash zsh fish elvish; do
+    _isolated "$srcdir/package-home" ./target/release/kache completions "$shell" > "kache.$shell"
+  done
+
+  install -Dm0644 kache.bash "$pkgdir/usr/share/bash-completion/completions/kache"
+  install -Dm0644 kache.zsh "$pkgdir/usr/share/zsh/site-functions/_kache"
+  install -Dm0644 kache.fish "$pkgdir/usr/share/fish/vendor_completions.d/kache.fish"
+  install -Dm0644 kache.elvish "$pkgdir/usr/share/elvish/lib/kache.elv"
+
+  install -d "$pkgdir/usr/lib/kache"
+  local name
+  for name in "${_shims[@]}"; do
+    ln -s /usr/bin/kache "$pkgdir/usr/lib/kache/$name"
+  done
+  install -Dm0644 /dev/null "$pkgdir/usr/lib/kache/.kache-shims"
+
+  install -Dm0644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
+}

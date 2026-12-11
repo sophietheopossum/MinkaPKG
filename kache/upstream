@@ -1,0 +1,6 @@
+kind=github-tag
+repo=kunobi-ninja/kache
+# release tags only (upstream also tags -rc.N)
+tag_regex=^v[0-9]+(\.[0-9]+)*$
+auto=no
+note=follow TO BUMP in the PKGBUILD header: check() fails if a test it names no longer exists or upstream's shim names changed, and its skips (_delegation_tests, NVCC_CCBIN) may have become unneeded. Releases come every 3-4 days; a clean build with its tests took about 16 min on 29/11/2026
