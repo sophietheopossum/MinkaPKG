@@ -46,7 +46,7 @@
 pkgname=bcachefs-dkms
 epoch=3
 pkgver=1.39.7
-pkgrel=3
+pkgrel=2.1
 pkgdesc='BCacheFS filesystem utilities'
 arch=('x86_64')
 url='https://bcachefs.org/'
