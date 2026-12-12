@@ -9,14 +9,15 @@ license=('MIT' 'MPL-2.0')
 # What minka links (readelf -d: the compositor's input, seat and GBM, udev,
 # fonts, colour management, the satellite's xcb, PipeWire), then what it
 # loads at run time (EGL, Wayland, Vulkan), then what is run rather than
-# linked: Xwayland, MinkaLedger's QML window (quickshell), the PipeWire
-# daemon for the portal's screen casts, python for the shell's script, and
-# MinkaSyu's tools (pacman reads, paru applies, meld compares, appstream
-# describes).
+# linked: Xwayland, the PipeWire daemon for the portal's screen casts, the
+# portal and its GTK backend for MinkaLedger's file chooser, python for the
+# shell's script, and MinkaSyu's tools (pacman reads, paru applies, meld
+# compares, appstream describes).
 depends=('glibc' 'libgcc' 'libinput' 'seatd' 'mesa' 'systemd-libs' 'libxkbcommon'
          'fontconfig' 'lcms2' 'libxcb' 'xcb-util-cursor' 'libpipewire'
          'libglvnd' 'wayland' 'vulkan-icd-loader'
-         'xorg-xwayland' 'quickshell' 'pipewire' 'python'
+         'xorg-xwayland' 'pipewire' 'xdg-desktop-portal' 'xdg-desktop-portal-gtk'
+         'python'
          'pacman' 'archlinux-appstream-data' 'appstream' 'curl' 'git' 'libnotify'
          'meld' 'paru')
 makedepends=('cargo' 'git' 'rsync')
