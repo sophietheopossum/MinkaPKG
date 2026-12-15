@@ -1,0 +1,34 @@
+diff --git a/tests/setup/auth/test_oidc_credentials.py b/tests/setup/auth/test_oidc_credentials.py
+index 86d8b03c6..dfcde3e3c 100644
+--- a/tests/setup/auth/test_oidc_credentials.py
++++ b/tests/setup/auth/test_oidc_credentials.py
+@@ -863,6 +863,11 @@ def del_pw(service, username):
+ keyring.get_password = get_pw
+ keyring.set_password = set_pw
+ keyring.delete_password = del_pw
++# Inherited PYTHON_KEYRING_BACKEND=null trips the "no usable backend" guard in
++# vibe.utils.keyring before the patched delete runs; a fail backend is not null
++# and the monkeypatched functions above are the ones actually called.
++import keyring.backends.fail
++keyring.set_keyring(keyring.backends.fail.Keyring())
+ """
+ 
+     # Process B acquires the cross-process slot lock, performs logout or
+diff --git a/tests/setup/auth/test_oidc_flow.py b/tests/setup/auth/test_oidc_flow.py
+index 6bf831910..6e4513bc9 100644
+--- a/tests/setup/auth/test_oidc_flow.py
++++ b/tests/setup/auth/test_oidc_flow.py
+@@ -2085,6 +2085,13 @@ keyring.get_password = get_pw
+ keyring.set_password = set_pw
+ keyring.delete_password = del_pw
+ 
++# The suite runs with PYTHON_KEYRING_BACKEND=null.Keyring inherited; the null
++# backend trips vibe.utils.keyring's "no usable backend" guard before the
++# patched delete runs. A fail backend is not null, so the guard passes and the
++# monkeypatched functions above are the ones actually called.
++import keyring.backends.fail
++keyring.set_keyring(keyring.backends.fail.Keyring())
++
+ rsa_key = RSAKey.import_key(key_json)
+ 
+ def sign_id_token(nonce: str, jti: str) -> str:

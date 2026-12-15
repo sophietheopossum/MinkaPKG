@@ -1,14 +1,18 @@
 # Maintainer: Robin Trioux <robin@trioux.eu>
 # Maintainer: Rubin Simons <me@rubin55.org>
 #
-# Fixed rebuild of the AUR package of the same name (see README.md). Diff vs
-# the AUR PKGBUILD is only in check(), two fixes for a build env with no D-Bus
+# Fixed rebuild of the AUR package of the same name. Diff vs the AUR
+# PKGBUILD is only in check()/prepare(), for a build env with no D-Bus
 # session bus and a busy box:
-# 1. The AUR check() exports PYTHON_KEYRING_BACKEND, but the OIDC tests spawn
-#    subprocesses that still reach the real SecretService backend and fail
-#    with OidcStorageError. vibe's own test switch VIBE_TEST_DISABLE_KEYRING=1
-#    (vibe/utils/keyring.py) is inherited by those subprocesses and disables
-#    keyring at the source: 145/145 in test_oidc_flow.py pass with it.
+# 1. 0001-test-oidc-subprocesses-set-a-non-null-keyring-backend.patch: two
+#    OIDC tests spawn subprocesses that inherit the null keyring backend,
+#    whose "no usable backend" guard in vibe.utils.keyring fires before the
+#    tests' monkeypatched keyring functions run, failing with
+#    OidcStorageError (deterministic in every build log). The patch makes
+#    the test children install keyring.backends.fail.Keyring instead — not
+#    null, so the guard passes and the patched functions are called.
+#    (VIBE_TEST_DISABLE_KEYRING=1 was tried and is WRONG here: it disables
+#    keyring for the whole suite and breaks 128 keyring-specific tests.)
 # 2. pytest-timeout 60s is too tight for the app_server timing tests while
 #    the build itself loads the machine; 120s.
 
@@ -86,8 +90,19 @@ makedepends=(
 checkdepends=(
     "uv"
 )
-source=("git+${url}.git#tag=v${pkgver}")
-sha256sums=('f6d1204ca5b3a726448171518bbacc521702602953acf4864fd65780e2b4e813')
+source=(
+    "git+${url}.git#tag=v${pkgver}"
+    "0001-test-oidc-subprocesses-set-a-non-null-keyring-backend.patch"
+)
+sha256sums=(
+    'f6d1204ca5b3a726448171518bbacc521702602953acf4864fd65780e2b4e813'
+    '6f6d265fdcc6c01ebaea46a3e923ebe2b57d96acd784aed4d8ad2d98b03d1144'
+)
+
+prepare() {
+    cd "$pkgname"
+    patch -p1 -i "$srcdir/0001-test-oidc-subprocesses-set-a-non-null-keyring-backend.patch"
+}
 
 build() {
     cd "$pkgname"
@@ -165,9 +180,6 @@ check() {
     # ACP initialize and CLI onboarding), which times out the e2e and ACP
     # tests. Force a non-blocking in-memory backend.
     export PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring
-    # Inherited by the OIDC tests' subprocesses too (unlike a keyring config
-    # file, which their isolated HOME hides): disables keyring at the source.
-    export VIBE_TEST_DISABLE_KEYRING=1
 
     # The suite asserts on the English stderr text of failing coreutils
     # subprocesses (e.g. tests/app_server/test_unified_tool_projection.py

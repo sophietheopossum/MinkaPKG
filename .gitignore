@@ -36,3 +36,5 @@ bcachefs-dkms/bcachefs-tools/
 
 # makepkg's clone of the libcaca git source (the patches are tracked).
 lib32-libcaca/libcaca/
+
+mistral-vibe/mistral-vibe/
