@@ -1,0 +1,78 @@
+diff --git a/tests/app_server/test_announced_event_ids.py b/tests/app_server/test_announced_event_ids.py
+index bc47da0f8..c9ff9ee0f 100644
+--- a/tests/app_server/test_announced_event_ids.py
++++ b/tests/app_server/test_announced_event_ids.py
+@@ -61,7 +61,7 @@ from vibe.app_server.server import AppServer
+ from vibe.app_server.transport import memory_transport_pair
+ from vibe.core.git.forge_sync import ForgeSyncError
+ 
+-_WAIT_S = 10
++_WAIT_S = 60  # builder load: RPC answers can lag well past 10s under -n4 during makepkg
+ PR_URL = "https://github.com/mistralai/vibe/pull/123"
+ # A shell function stands in for the gh CLI, so the command runs for real and
+ # prints the URL without reaching GitHub.
+diff --git a/tests/app_server/test_event_replay.py b/tests/app_server/test_event_replay.py
+index 962ce7c29..fffde1047 100644
+--- a/tests/app_server/test_event_replay.py
++++ b/tests/app_server/test_event_replay.py
+@@ -52,7 +52,7 @@ from vibe.app_server.protocol import (
+ from vibe.app_server.server import AppServer
+ from vibe.app_server.transport import memory_transport_pair
+ 
+-_WAIT_S = 10
++_WAIT_S = 60  # builder load: RPC answers can lag well past 10s under -n4 during makepkg
+ 
+ 
+ def _update_event(
+diff --git a/tests/app_server/test_held_session_routing.py b/tests/app_server/test_held_session_routing.py
+index 393ca4621..6aefa4449 100644
+--- a/tests/app_server/test_held_session_routing.py
++++ b/tests/app_server/test_held_session_routing.py
+@@ -44,7 +44,7 @@ from vibe.app_server._unified_harness_backend_adapter import (
+ )
+ from vibe.app_server.transport import memory_transport_pair
+ 
+-_WAIT_S = 10
++_WAIT_S = 60  # builder load: RPC answers can lag well past 10s under -n4 during makepkg
+ 
+ 
+ def _meta(tmp_path: Path, session_id: str) -> dict[str, Any]:
+diff --git a/tests/app_server/test_parked_sessions.py b/tests/app_server/test_parked_sessions.py
+index 6dc9ad9bf..5b21ff420 100644
+--- a/tests/app_server/test_parked_sessions.py
++++ b/tests/app_server/test_parked_sessions.py
+@@ -45,7 +45,7 @@ from vibe.app_server.transport import (
+ )
+ from vibe.core.config.vibe_schema import VibeConfigSchema
+ 
+-_WAIT_S = 5
++_WAIT_S = 60  # builder load: RPC answers can lag well past 10s under -n4 during makepkg
+ 
+ _QUESTION_CALL = {
+     "id": "question-1",
+diff --git a/tests/app_server/test_session_lease_holder_label.py b/tests/app_server/test_session_lease_holder_label.py
+index 52cd495e8..c346cff82 100644
+--- a/tests/app_server/test_session_lease_holder_label.py
++++ b/tests/app_server/test_session_lease_holder_label.py
+@@ -21,7 +21,7 @@ from vibe.app_server.protocol import (
+     SessionLeaseSubscribeResponse,
+ )
+ 
+-_WAIT_S = 10
++_WAIT_S = 60  # builder load: RPC answers can lag well past 10s under -n4 during makepkg
+ _SERVER_PID = 900
+ _LABEL = HolderLabel(41234, executable="vibe-rs", terminal="ttys003")
+ _CLIENT = {"clientPid": 41234, "executable": "vibe-rs", "terminal": "ttys003"}
+diff --git a/tests/app_server/test_session_ownership.py b/tests/app_server/test_session_ownership.py
+index 006bffe59..cd35ea696 100644
+--- a/tests/app_server/test_session_ownership.py
++++ b/tests/app_server/test_session_ownership.py
+@@ -51,7 +51,7 @@ from vibe.app_server.protocol import (
+ from vibe.app_server.server import AppServer
+ from vibe.app_server.transport import CONNECTION_RESYNC_METHOD, memory_transport_pair
+ 
+-_WAIT_S = 10
++_WAIT_S = 60  # builder load: RPC answers can lag well past 10s under -n4 during makepkg
+ _HOLDER_PID = 4242
+ _LINE_LIMIT = 16 * 1024 * 1024
+ 

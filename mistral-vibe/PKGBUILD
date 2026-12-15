@@ -19,7 +19,12 @@
 #    (NAME_MAX=512) and it answers ENOENT, which pathlib reads as "missing",
 #    so the expected WorkspaceTrustError never fires. The patch asks the fs
 #    for its real NAME_MAX and skips when it does not report ENAMETOOLONG.
-# 3. pytest-timeout 60s is too tight for the app_server timing tests while
+# 3. 0003-test-harness-rpc-wait-60s-under-build-load.patch: the app_server
+#    cross-process tests wait a hardcoded _WAIT_S (5-10s) for an RPC answer;
+#    under -n4 during makepkg the child server can lag past that, failing
+#    with "No answer to session/start on channel N". 60s (pytest --timeout
+#    still caps real hangs).
+# 4. pytest-timeout 60s is too tight for the app_server timing tests while
 #    the build itself loads the machine; 300s.
 
 pkgname=mistral-vibe
@@ -100,17 +105,20 @@ source=(
     "git+${url}.git#tag=v${pkgver}"
     "0001-test-oidc-subprocesses-set-a-non-null-keyring-backend.patch"
     "0002-test-trusted-folders-skip-when-fs-hides-enametoolong.patch"
+    "0003-test-harness-rpc-wait-60s-under-build-load.patch"
 )
 sha256sums=(
     'f6d1204ca5b3a726448171518bbacc521702602953acf4864fd65780e2b4e813'
     '6f6d265fdcc6c01ebaea46a3e923ebe2b57d96acd784aed4d8ad2d98b03d1144'
     '2767f9d608390d86a783cfdb9e2a605c0d1514516cdab377cb599a1aed87b508'
+    '874087e2fd1a8e6b288f119e084bf4e27f92d36227136909888cb82d54dd6092'
 )
 
 prepare() {
     cd "$pkgname"
     patch -p1 -i "$srcdir/0001-test-oidc-subprocesses-set-a-non-null-keyring-backend.patch"
     patch -p1 -i "$srcdir/0002-test-trusted-folders-skip-when-fs-hides-enametoolong.patch"
+    patch -p1 -i "$srcdir/0003-test-harness-rpc-wait-60s-under-build-load.patch"
 }
 
 build() {
