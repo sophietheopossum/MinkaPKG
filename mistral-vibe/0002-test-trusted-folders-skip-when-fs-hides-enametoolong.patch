@@ -1,0 +1,31 @@
+diff --git a/tests/app_server/test_trusted_folders.py b/tests/app_server/test_trusted_folders.py
+index f18e9d7e5..e8d94bf4d 100644
+--- a/tests/app_server/test_trusted_folders.py
++++ b/tests/app_server/test_trusted_folders.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++import errno
+ import os
+ from pathlib import Path
+ import sys
+@@ -378,8 +379,18 @@ def test_a_path_inside_an_unreadable_folder_is_an_error(tmp_path: Path) -> None:
+ 
+ 
+ def test_a_name_longer_than_the_system_allows_is_an_error(tmp_path: Path) -> None:
++    # ext4/btrfs answer ENAMETOOLONG for an over-long name, which pathlib lets
++    # through; bcachefs answers ENOENT, which pathlib reads as "does not exist"
++    # and the code under test cannot tell apart from a missing folder. Only
++    # assert the error where the filesystem actually reports it.
++    name_max = os.pathconf(tmp_path, "PC_NAME_MAX")
++    try:
++        (tmp_path / ("x" * (name_max + 1))).stat()
++    except OSError as exc:
++        if exc.errno != errno.ENAMETOOLONG:
++            pytest.skip(f"filesystem reports over-long names as {errno.errorcode.get(exc.errno, exc.errno)}")
+     with pytest.raises(WorkspaceTrustError, match="Not a usable path"):
+-        inspect_trust_folder(TrustedFoldersManager(), "x" * 300, tmp_path)
++        inspect_trust_folder(TrustedFoldersManager(), "x" * (name_max + 1), tmp_path)
+ 
+ 
+ def test_home_is_refused_whatever_its_spelling(

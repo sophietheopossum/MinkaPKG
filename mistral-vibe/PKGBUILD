@@ -13,8 +13,14 @@
 #    null, so the guard passes and the patched functions are called.
 #    (VIBE_TEST_DISABLE_KEYRING=1 was tried and is WRONG here: it disables
 #    keyring for the whole suite and breaks 128 keyring-specific tests.)
-# 2. pytest-timeout 60s is too tight for the app_server timing tests while
-#    the build itself loads the machine; 120s.
+# 2. 0002-test-trusted-folders-skip-when-fs-hides-enametoolong.patch: the
+#    "name longer than the system allows" test assumes the fs answers
+#    ENAMETOOLONG (ext4/btrfs, NAME_MAX=255). This machine's root is bcachefs
+#    (NAME_MAX=512) and it answers ENOENT, which pathlib reads as "missing",
+#    so the expected WorkspaceTrustError never fires. The patch asks the fs
+#    for its real NAME_MAX and skips when it does not report ENAMETOOLONG.
+# 3. pytest-timeout 60s is too tight for the app_server timing tests while
+#    the build itself loads the machine; 300s.
 
 pkgname=mistral-vibe
 pkgver=3.2.2
@@ -93,15 +99,18 @@ checkdepends=(
 source=(
     "git+${url}.git#tag=v${pkgver}"
     "0001-test-oidc-subprocesses-set-a-non-null-keyring-backend.patch"
+    "0002-test-trusted-folders-skip-when-fs-hides-enametoolong.patch"
 )
 sha256sums=(
     'f6d1204ca5b3a726448171518bbacc521702602953acf4864fd65780e2b4e813'
     '6f6d265fdcc6c01ebaea46a3e923ebe2b57d96acd784aed4d8ad2d98b03d1144'
+    '2767f9d608390d86a783cfdb9e2a605c0d1514516cdab377cb599a1aed87b508'
 )
 
 prepare() {
     cd "$pkgname"
     patch -p1 -i "$srcdir/0001-test-oidc-subprocesses-set-a-non-null-keyring-backend.patch"
+    patch -p1 -i "$srcdir/0002-test-trusted-folders-skip-when-fs-hides-enametoolong.patch"
 }
 
 build() {
@@ -217,9 +226,9 @@ check() {
     # Run test suite in parallel, skip deselected and any e2e tests.
     # e2e tests are skipped in the AUR build as they require a specific environment
     # and are known to be flaky (timeout issues, TUI interaction, etc.)
-    # --timeout raised 60 -> 120: the app_server timing tests exceed 60s
+    # --timeout raised 60 -> 300: the app_server timing tests exceeded even 120s
     # while the build itself loads the box (see header).
-    uv run pytest -n4 --timeout=120 "${deselect[@]}" --ignore=tests/e2e
+    uv run pytest -n4 --timeout=300 "${deselect[@]}" --ignore=tests/e2e
 }
 
 package() {
