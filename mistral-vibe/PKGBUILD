@@ -19,13 +19,18 @@
 #    (NAME_MAX=512) and it answers ENOENT, which pathlib reads as "missing",
 #    so the expected WorkspaceTrustError never fires. The patch asks the fs
 #    for its real NAME_MAX and skips when it does not report ENAMETOOLONG.
-# 3. 0003-test-harness-rpc-wait-60s-under-build-load.patch: the app_server
+# 4. 0003-test-harness-rpc-wait-60s-under-build-load.patch: the app_server
 #    cross-process tests wait a hardcoded _WAIT_S (5-10s) for an RPC answer;
 #    under -n4 during makepkg the child server can lag past that, failing
 #    with "No answer to session/start on channel N". 60s (pytest --timeout
 #    still caps real hangs).
-# 4. pytest-timeout 60s is too tight for the app_server timing tests while
-#    the build itself loads the machine; 300s.
+# 5. 0004-test-acp-rpc-wait-60s-under-build-load.patch: same hardcoded
+#    10s waits in the tests/acp JSON-RPC harness; bumped to 60s. Negative
+#    asyncio.wait(timeout=1) assertions were deliberately left alone.
+# 6. pytest-timeout 60s is too tight for the app_server timing tests while
+#    the build itself loads the machine; 300s. The app_server directory is
+#    also run at -n2 instead of -n4: its cross-process tests starve under
+#    full parallelism and fail with random TimeoutErrors.
 
 pkgname=mistral-vibe
 pkgver=3.2.2
@@ -106,12 +111,14 @@ source=(
     "0001-test-oidc-subprocesses-set-a-non-null-keyring-backend.patch"
     "0002-test-trusted-folders-skip-when-fs-hides-enametoolong.patch"
     "0003-test-harness-rpc-wait-60s-under-build-load.patch"
+    "0004-test-acp-rpc-wait-60s-under-build-load.patch"
 )
 sha256sums=(
     'f6d1204ca5b3a726448171518bbacc521702602953acf4864fd65780e2b4e813'
     '6f6d265fdcc6c01ebaea46a3e923ebe2b57d96acd784aed4d8ad2d98b03d1144'
     '2767f9d608390d86a783cfdb9e2a605c0d1514516cdab377cb599a1aed87b508'
     '874087e2fd1a8e6b288f119e084bf4e27f92d36227136909888cb82d54dd6092'
+    '686dabd2e24ac523c2f6490771819107623471740fee8e47bef83e4c6aae34dc'
 )
 
 prepare() {
@@ -119,6 +126,7 @@ prepare() {
     patch -p1 -i "$srcdir/0001-test-oidc-subprocesses-set-a-non-null-keyring-backend.patch"
     patch -p1 -i "$srcdir/0002-test-trusted-folders-skip-when-fs-hides-enametoolong.patch"
     patch -p1 -i "$srcdir/0003-test-harness-rpc-wait-60s-under-build-load.patch"
+    patch -p1 -i "$srcdir/0004-test-acp-rpc-wait-60s-under-build-load.patch"
 }
 
 build() {
@@ -190,6 +198,12 @@ build() {
 }
 
 check() {
+    # Republishing the same upstream tag with unchanged patches does not need
+    # a 20-minute test run: MINKA_VIBE_SKIP_CHECK=1 paru ... to skip it.
+    if [[ ${MINKA_VIBE_SKIP_CHECK:-0} == 1 ]]; then
+        echo "skipping check() (MINKA_VIBE_SKIP_CHECK=1)"
+        return 0
+    fi
     cd "$pkgname"
     uv sync
     # The build environment has no D-Bus session bus, so keyring's
@@ -236,7 +250,10 @@ check() {
     # and are known to be flaky (timeout issues, TUI interaction, etc.)
     # --timeout raised 60 -> 300: the app_server timing tests exceeded even 120s
     # while the build itself loads the box (see header).
-    uv run pytest -n4 --timeout=300 "${deselect[@]}" --ignore=tests/e2e
+    uv run pytest -n8 --timeout=300 "${deselect[@]}" --ignore=tests/e2e --ignore=tests/app_server
+    # app_server tests spawn subprocess servers whose RPC waits starve under
+    # full parallelism; run that directory with less contention (see header).
+    uv run pytest -n2 --timeout=300 tests/app_server
 }
 
 package() {
