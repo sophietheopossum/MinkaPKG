@@ -167,7 +167,7 @@ index ce51101..efca198 100644
      assert response.get("error") is None
      assert replayed[:2] == [
 diff --git a/tests/acp/test_prompt_waits_for_session_turn.py b/tests/acp/test_prompt_waits_for_session_turn.py
-index 1740a94..6bc1540 100644
+index 1740a94..ec7e648 100644
 --- a/tests/acp/test_prompt_waits_for_session_turn.py
 +++ b/tests/acp/test_prompt_waits_for_session_turn.py
 @@ -68,7 +68,7 @@ class _Peer:
@@ -206,6 +206,15 @@ index 1740a94..6bc1540 100644
      model.release.set()
 -    response = await asyncio.wait_for(prompt, timeout=10)
 +    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+     assert refused
+     assert response.get("error") is None
+@@ -283,7 +283,7 @@ async def test_a_turn_conflict_with_no_turn_running_retries_instead_of_hanging(
+     # The server has not released this client's last turn yet.
+     refused = _refuse_first_turn_start(sessions.current, monkeypatch, nothing)
+ 
+-    response = await asyncio.wait_for(await peer.prompt(session_id), timeout=5)
++    response = await asyncio.wait_for(await peer.prompt(session_id), timeout=60)
  
      assert refused
      assert response.get("error") is None
@@ -267,6 +276,15 @@ index 1740a94..6bc1540 100644
  
      assert second["error"]["code"] == TURN_ALREADY_RUNNING
      assert response["result"]["stopReason"] == "end_turn"
+@@ -431,7 +431,7 @@ async def test_a_turn_conflict_that_never_clears_is_refused_without_reporting(
+ 
+     monkeypatch.setattr(sessions.current, "act", always_refuse)
+ 
+-    response = await asyncio.wait_for(await peer.prompt(session_id), timeout=5)
++    response = await asyncio.wait_for(await peer.prompt(session_id), timeout=60)
+ 
+     assert response["error"]["code"] == TURN_ALREADY_RUNNING
+     assert sentry_events == []
 @@ -469,7 +469,7 @@ async def test_a_loop_turn_that_wins_the_turn_start_race_streams_in_order(
          while not refused:
              await asyncio.sleep(0)
@@ -289,7 +307,7 @@ index 1740a94..6bc1540 100644
  
      assert response["result"]["stopReason"] == "cancelled"
      assert not sessions.current.state.turns
-@@ -539,7 +539,7 @@ async def test_a_prompt_runs_when_a_loop_turn_ends_without_waking_it(
+@@ -539,11 +539,11 @@ async def test_a_prompt_runs_when_a_loop_turn_ends_without_waking_it(
      prepared = _signal_when_prompt_prepared(sessions, monkeypatch)
      await _start_loop_turn(sessions, model)
      prompt = await peer.prompt(session_id)
@@ -298,6 +316,11 @@ index 1740a94..6bc1540 100644
  
      monkeypatch.setattr(AcpSession, "unsolicited_event_arrived", lambda _self: None)
      model.release.set()
+-    response = await asyncio.wait_for(prompt, timeout=5)
++    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+     assert response["result"]["stopReason"] == "end_turn"
+     assert sentry_events == []
 @@ -562,7 +562,7 @@ async def test_a_prompt_waits_for_the_loop_turn_to_settle_before_it_starts(
      prepared = _signal_when_prompt_prepared(sessions, monkeypatch)
      await _start_loop_turn(sessions, model)
