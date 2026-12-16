@@ -133,12 +133,21 @@ sha256sums=(
 
 prepare() {
     cd "$pkgname"
-    patch -p1 -i "$srcdir/0001-test-oidc-subprocesses-set-a-non-null-keyring-backend.patch"
-    patch -p1 -i "$srcdir/0002-test-trusted-folders-skip-when-fs-hides-enametoolong.patch"
-    patch -p1 -i "$srcdir/0003-test-harness-rpc-wait-60s-under-build-load.patch"
-    patch -p1 -i "$srcdir/0004-test-acp-rpc-wait-60s-under-build-load.patch"
-    patch -p1 -i "$srcdir/0005-test-app-server-waits-60s-under-build-load.patch"
-    patch -p1 -i "$srcdir/0006-test-timeout-markers-300s-under-build-load.patch"
+    # makepkg reuses the source tree across builds, so on a re-run the patches
+    # are already applied. Apply when fresh, skip when already applied (reverse
+    # dry-run succeeds), fail loudly when neither -- plain `patch` would prompt
+    # "Reversed (or previously applied) patch detected!" and hang makepkg.
+    local p
+    for p in "$srcdir"/000*.patch; do
+        if patch -p1 --dry-run -i "$p" >/dev/null 2>&1; then
+            patch -p1 -i "$p"
+        elif patch -p1 -R --dry-run -i "$p" >/dev/null 2>&1; then
+            echo "already applied: $(basename "$p")"
+        else
+            echo "ERROR: $(basename "$p") does not apply cleanly in either direction" >&2
+            return 1
+        fi
+    done
 }
 
 build() {
