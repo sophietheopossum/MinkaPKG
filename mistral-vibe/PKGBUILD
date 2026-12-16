@@ -28,9 +28,13 @@
 #    10s waits in the tests/acp JSON-RPC harness; bumped to 60s. Negative
 #    asyncio.wait(timeout=1) assertions were deliberately left alone.
 # 6. 0005-test-app-server-waits-60s-under-build-load.patch: same hardcoded
-#    5/10s waits across all of tests/app_server (478 call sites) -> 60s.
-#    Negative asyncio.wait(timeout=5) assertions were deliberately kept.
-# 7. pytest-timeout 60s is too tight for the app_server timing tests while
+#    5/10s waits across all of tests/app_server -> 60s. Negative
+#    asyncio.wait(timeout=5) assertions and short deliberate timeouts
+#    (0.5/1.5/2.5s, prune(5) args) were kept as-is.
+# 7. 0006-test-timeout-markers-300s-under-build-load.patch: per-test
+#    @pytest.mark.timeout(N) markers override the CLI --timeout and were
+#    killing loaded builds at 30-60s; all raised to 300.
+# 8. pytest-timeout 60s is too tight for the app_server timing tests while
 #    the build itself loads the machine; 300s, and the suite runs at -n8 in
 #    a single invocation now that patches 0003-0005 raised the in-test waits.
 
@@ -115,6 +119,7 @@ source=(
     "0003-test-harness-rpc-wait-60s-under-build-load.patch"
     "0004-test-acp-rpc-wait-60s-under-build-load.patch"
     "0005-test-app-server-waits-60s-under-build-load.patch"
+    "0006-test-timeout-markers-300s-under-build-load.patch"
 )
 sha256sums=(
     'f6d1204ca5b3a726448171518bbacc521702602953acf4864fd65780e2b4e813'
@@ -122,7 +127,8 @@ sha256sums=(
     '2767f9d608390d86a783cfdb9e2a605c0d1514516cdab377cb599a1aed87b508'
     '874087e2fd1a8e6b288f119e084bf4e27f92d36227136909888cb82d54dd6092'
     '686dabd2e24ac523c2f6490771819107623471740fee8e47bef83e4c6aae34dc'
-    '3cdb67aa78bb1f98a1d352cf3eeadced964d418b9972cc7be2957b43f8280000'
+    'f632876474b160e89b16c4f9077453614eed733b48e13b80f9891c9bd0f8741b'
+    '567375ed8ba701cba02f458464ebdfc07d71f6efc2edb0daf823f5f4c66f5935'
 )
 
 prepare() {
@@ -132,6 +138,7 @@ prepare() {
     patch -p1 -i "$srcdir/0003-test-harness-rpc-wait-60s-under-build-load.patch"
     patch -p1 -i "$srcdir/0004-test-acp-rpc-wait-60s-under-build-load.patch"
     patch -p1 -i "$srcdir/0005-test-app-server-waits-60s-under-build-load.patch"
+    patch -p1 -i "$srcdir/0006-test-timeout-markers-300s-under-build-load.patch"
 }
 
 build() {

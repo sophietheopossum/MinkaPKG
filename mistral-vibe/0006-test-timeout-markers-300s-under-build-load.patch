@@ -1,0 +1,836 @@
+diff --git a/tests/acp/test_cancel_request.py b/tests/acp/test_cancel_request.py
+index 4623171..1d421a2 100644
+--- a/tests/acp/test_cancel_request.py
++++ b/tests/acp/test_cancel_request.py
+@@ -16,7 +16,7 @@ from vibe.app_server.session import AppServerSession
+ 
+ async def _read_response(reader: asyncio.StreamReader, request_id: int) -> Any:
+     while True:
+-        message = json.loads(await asyncio.wait_for(reader.readline(), timeout=10))
++        message = json.loads(await asyncio.wait_for(reader.readline(), timeout=60))
+         if message.get("id") == request_id and "method" not in message:
+             return message
+ 
+@@ -51,7 +51,7 @@ async def test_a_cancelled_session_new_still_answers_the_session(
+         }
+         peer_writer.write(json.dumps(request).encode() + b"\n")
+         await peer_writer.drain()
+-        await asyncio.wait_for(starting.wait(), timeout=10)
++        await asyncio.wait_for(starting.wait(), timeout=60)
+         cancel = {
+             "jsonrpc": "2.0",
+             "method": "$/cancel_request",
+@@ -109,7 +109,7 @@ async def test_closing_the_connection_mid_setup_starts_no_session(
+         }
+         peer_writer.write(json.dumps(request).encode() + b"\n")
+         await peer_writer.drain()
+-        await asyncio.wait_for(starting.wait(), timeout=10)
++        await asyncio.wait_for(starting.wait(), timeout=60)
+ 
+         closing = asyncio.ensure_future(connection.close())
+         closed_promptly, _ = await asyncio.wait({closing}, timeout=1)
+@@ -172,7 +172,7 @@ async def test_a_cancelled_session_close_still_closes_the_session(
+         }
+         peer_writer.write(json.dumps(close).encode() + b"\n")
+         await peer_writer.drain()
+-        await asyncio.wait_for(stopping.wait(), timeout=10)
++        await asyncio.wait_for(stopping.wait(), timeout=60)
+         cancel = {
+             "jsonrpc": "2.0",
+             "method": "$/cancel_request",
+diff --git a/tests/acp/test_close_session_mid_prompt.py b/tests/acp/test_close_session_mid_prompt.py
+index d58e922..0be5aa8 100644
+--- a/tests/acp/test_close_session_mid_prompt.py
++++ b/tests/acp/test_close_session_mid_prompt.py
+@@ -51,7 +51,7 @@ class _Peer:
+         return response
+ 
+     async def call(self, method: str, params: dict[str, Any]) -> Any:
+-        return await asyncio.wait_for(await self.request(method, params), timeout=10)
++        return await asyncio.wait_for(await self.request(method, params), timeout=60)
+ 
+     async def prompt(self, session_id: str) -> asyncio.Future[Any]:
+         return await self.request(
+@@ -148,10 +148,10 @@ async def test_closing_a_session_cancels_its_running_prompt_without_reporting(
+     model_called = _hold_model_calls(monkeypatch)
+     session_id = await _new_session(peer, tmp_path)
+     prompt = await peer.prompt(session_id)
+-    await asyncio.wait_for(model_called.wait(), timeout=10)
++    await asyncio.wait_for(model_called.wait(), timeout=60)
+ 
+     closed = await peer.call("session/close", {"sessionId": session_id})
+-    response = await asyncio.wait_for(prompt, timeout=10)
++    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+     assert "error" not in closed
+     assert response.get("error") is None
+@@ -166,13 +166,13 @@ async def test_a_prompt_racing_the_close_answers_session_not_found_without_repor
+     session_id = await _new_session(peer, tmp_path)
+     gate.release.clear()
+     close = await peer.request("session/close", {"sessionId": session_id})
+-    await asyncio.wait_for(gate.closing.wait(), timeout=10)
++    await asyncio.wait_for(gate.closing.wait(), timeout=60)
+ 
+     prompt = await peer.prompt(session_id)
+     gate.release.set()
+-    response = await asyncio.wait_for(prompt, timeout=10)
++    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+-    assert "error" not in await asyncio.wait_for(close, timeout=10)
++    assert "error" not in await asyncio.wait_for(close, timeout=60)
+     assert response["error"]["code"] == -32602
+     assert sentry_events == []
+ 
+@@ -194,7 +194,7 @@ async def test_closing_a_session_whose_interrupt_never_answers_still_closes_it(
+ 
+     monkeypatch.setattr(gate.session, "interrupt", interrupt_never_answers)
+     await peer.prompt(session_id)
+-    await asyncio.wait_for(model_called.wait(), timeout=10)
++    await asyncio.wait_for(model_called.wait(), timeout=60)
+ 
+     closed = await asyncio.wait_for(
+         await peer.request("session/close", {"sessionId": session_id}), timeout=5
+@@ -234,10 +234,10 @@ async def test_a_close_landing_after_the_turn_ended_answers_end_turn(
+ 
+     monkeypatch.setattr(feedback, "should_show", should_show_once_closed)
+     prompt = await peer.prompt(session_id)
+-    await asyncio.wait_for(turn_ended.wait(), timeout=10)
++    await asyncio.wait_for(turn_ended.wait(), timeout=60)
+ 
+     closed = await peer.call("session/close", {"sessionId": session_id})
+-    response = await asyncio.wait_for(prompt, timeout=10)
++    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+     assert "error" not in closed
+     assert response.get("error") is None
+@@ -258,7 +258,7 @@ async def test_a_prompt_on_an_open_session_ends_its_turn(
+     )
+     session_id = await _new_session(peer, tmp_path)
+ 
+-    response = await asyncio.wait_for(await peer.prompt(session_id), timeout=10)
++    response = await asyncio.wait_for(await peer.prompt(session_id), timeout=60)
+ 
+     assert response["result"]["stopReason"] == "end_turn"
+ 
+@@ -273,9 +273,9 @@ async def test_a_prompt_sent_while_a_turn_runs_is_refused_without_reporting(
+     model_called = _hold_model_calls(monkeypatch)
+     session_id = await _new_session(peer, tmp_path)
+     await peer.prompt(session_id)
+-    await asyncio.wait_for(model_called.wait(), timeout=10)
++    await asyncio.wait_for(model_called.wait(), timeout=60)
+ 
+-    response = await asyncio.wait_for(await peer.prompt(session_id), timeout=10)
++    response = await asyncio.wait_for(await peer.prompt(session_id), timeout=60)
+ 
+     assert response["error"]["code"] == TURN_ALREADY_RUNNING
+     assert "already running" in response["error"]["message"]
+diff --git a/tests/acp/test_load_open_session.py b/tests/acp/test_load_open_session.py
+index ce51101..efca198 100644
+--- a/tests/acp/test_load_open_session.py
++++ b/tests/acp/test_load_open_session.py
+@@ -50,7 +50,7 @@ class _Editor:
+         return response
+ 
+     async def call(self, method: str, params: dict[str, Any]) -> Any:
+-        return await asyncio.wait_for(await self.request(method, params), timeout=10)
++        return await asyncio.wait_for(await self.request(method, params), timeout=60)
+ 
+     async def new_session(self, cwd: Path) -> str:
+         response = await self.call("session/new", {"cwd": str(cwd), "mcpServers": []})
+@@ -146,7 +146,7 @@ async def test_loading_a_session_the_editor_already_has_open_replays_its_history
+     _answer_hi(respx_mock)
+     editor = await connect()
+     session_id = await editor.new_session(tmp_path)
+-    await asyncio.wait_for(await editor.prompt(session_id), timeout=10)
++    await asyncio.wait_for(await editor.prompt(session_id), timeout=60)
+     editor.updates.clear()
+ 
+     response = await editor.load_session(session_id, tmp_path)
+@@ -171,16 +171,16 @@ async def test_loading_a_session_mid_turn_replays_it_and_keeps_the_turn_running(
+     _answer_hi(respx_mock)
+     editor = await connect()
+     session_id = await editor.new_session(tmp_path)
+-    await asyncio.wait_for(await editor.prompt(session_id), timeout=10)
++    await asyncio.wait_for(await editor.prompt(session_id), timeout=60)
+     model_called, release_model = _hold_model_calls(monkeypatch)
+     prompt = await editor.prompt(session_id)
+-    await asyncio.wait_for(model_called.wait(), timeout=10)
++    await asyncio.wait_for(model_called.wait(), timeout=60)
+     editor.updates.clear()
+ 
+     response = await editor.load_session(session_id, tmp_path)
+     replayed = editor.replayed_messages()
+     release_model.set()
+-    finished = await asyncio.wait_for(prompt, timeout=10)
++    finished = await asyncio.wait_for(prompt, timeout=60)
+ 
+     assert response.get("error") is None
+     assert replayed[:2] == [
+diff --git a/tests/acp/test_prompt_waits_for_session_turn.py b/tests/acp/test_prompt_waits_for_session_turn.py
+index 1740a94..6bc1540 100644
+--- a/tests/acp/test_prompt_waits_for_session_turn.py
++++ b/tests/acp/test_prompt_waits_for_session_turn.py
+@@ -68,7 +68,7 @@ class _Peer:
+         await self._send({"method": method, "params": params})
+ 
+     async def call(self, method: str, params: dict[str, Any]) -> Any:
+-        return await asyncio.wait_for(await self.request(method, params), timeout=10)
++        return await asyncio.wait_for(await self.request(method, params), timeout=60)
+ 
+     async def prompt(self, session_id: str) -> asyncio.Future[Any]:
+         return await self.request(
+@@ -171,7 +171,7 @@ async def _start_loop_turn(sessions: _Sessions, model: _HeldModel) -> None:
+     await client.request(
+         "loops/run", LoopsRunParams(session_id=app_server.session_id, loop_id=loop.id)
+     )
+-    await asyncio.wait_for(model.called.wait(), timeout=10)
++    await asyncio.wait_for(model.called.wait(), timeout=60)
+ 
+ 
+ def _signal_when_prompt_prepared(
+@@ -203,7 +203,7 @@ async def test_a_prompt_sent_during_a_loop_turn_runs_once_that_turn_ends(
+ 
+     prompt = await peer.prompt(session_id)
+     model.release.set()
+-    response = await asyncio.wait_for(prompt, timeout=10)
++    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+     assert response.get("error") is None
+     assert response["result"]["stopReason"] == "end_turn"
+@@ -226,9 +226,9 @@ async def test_a_prompt_the_server_refuses_as_busy_runs_once_the_turn_ends(
+     )
+ 
+     prompt = await peer.prompt(session_id)
+-    await asyncio.wait_for(model.called.wait(), timeout=10)
++    await asyncio.wait_for(model.called.wait(), timeout=60)
+     model.release.set()
+-    response = await asyncio.wait_for(prompt, timeout=10)
++    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+     assert refused
+     assert response.get("error") is None
+@@ -305,10 +305,10 @@ async def test_a_prompt_sent_during_a_loop_turn_runs_once_that_turn_fails(
+     prepared = _signal_when_prompt_prepared(sessions, monkeypatch)
+     await _start_loop_turn(sessions, model)
+     prompt = await peer.prompt(session_id)
+-    await asyncio.wait_for(prepared.wait(), timeout=10)
++    await asyncio.wait_for(prepared.wait(), timeout=60)
+ 
+     model.release.set()
+-    response = await asyncio.wait_for(prompt, timeout=10)
++    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+     assert response.get("error") is None
+     assert response["result"]["stopReason"] == "end_turn"
+@@ -329,14 +329,14 @@ async def test_a_prompt_sent_during_a_loop_turn_runs_once_that_turn_is_interrupt
+     prepared = _signal_when_prompt_prepared(sessions, monkeypatch)
+     await _start_loop_turn(sessions, model)
+     prompt = await peer.prompt(session_id)
+-    await asyncio.wait_for(prepared.wait(), timeout=10)
++    await asyncio.wait_for(prepared.wait(), timeout=60)
+     async with asyncio.timeout(10):
+         while sessions.current.active_turn_id is None:
+             await asyncio.sleep(0)
+ 
+     await sessions.current.interrupt()
+     model.release.set()
+-    response = await asyncio.wait_for(prompt, timeout=10)
++    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+     assert response.get("error") is None
+     assert response["result"]["stopReason"] == "end_turn"
+@@ -359,10 +359,10 @@ async def test_cancelling_a_prompt_waiting_for_a_loop_turn_answers_cancelled(
+     prepared = _signal_when_prompt_prepared(sessions, monkeypatch)
+     await _start_loop_turn(sessions, model)
+     prompt = await peer.prompt(session_id)
+-    await asyncio.wait_for(prepared.wait(), timeout=10)
++    await asyncio.wait_for(prepared.wait(), timeout=60)
+ 
+     await peer.notify("session/cancel", {"sessionId": session_id})
+-    response = await asyncio.wait_for(prompt, timeout=10)
++    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+     assert response.get("error") is None
+     assert response["result"]["stopReason"] == "cancelled"
+@@ -390,11 +390,11 @@ async def test_a_second_prompt_while_one_waits_is_refused_without_reporting(
+     prepared = _signal_when_prompt_prepared(sessions, monkeypatch)
+     await _start_loop_turn(sessions, model)
+     first = await peer.prompt(session_id)
+-    await asyncio.wait_for(prepared.wait(), timeout=10)
++    await asyncio.wait_for(prepared.wait(), timeout=60)
+ 
+-    second = await asyncio.wait_for(await peer.prompt(session_id), timeout=10)
++    second = await asyncio.wait_for(await peer.prompt(session_id), timeout=60)
+     model.release.set()
+-    response = await asyncio.wait_for(first, timeout=10)
++    response = await asyncio.wait_for(first, timeout=60)
+ 
+     assert second["error"]["code"] == TURN_ALREADY_RUNNING
+     assert response["result"]["stopReason"] == "end_turn"
+@@ -469,7 +469,7 @@ async def test_a_loop_turn_that_wins_the_turn_start_race_streams_in_order(
+         while not refused:
+             await asyncio.sleep(0)
+     model.release.set()
+-    response = await asyncio.wait_for(prompt, timeout=10)
++    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+     messages = [
+         (update["sessionUpdate"], update["content"]["text"])
+@@ -516,10 +516,10 @@ async def test_a_cancel_sent_while_the_prompt_is_prepared_cancels_it(
+ 
+     monkeypatch.setattr(workspace, "prepare_prompt", prepare_after_cancel)
+     prompt = await peer.prompt(session_id)
+-    await asyncio.wait_for(preparing.wait(), timeout=10)
++    await asyncio.wait_for(preparing.wait(), timeout=60)
+ 
+     await peer.notify("session/cancel", {"sessionId": session_id})
+-    response = await asyncio.wait_for(prompt, timeout=10)
++    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+     assert response["result"]["stopReason"] == "cancelled"
+     assert not sessions.current.state.turns
+@@ -539,7 +539,7 @@ async def test_a_prompt_runs_when_a_loop_turn_ends_without_waking_it(
+     prepared = _signal_when_prompt_prepared(sessions, monkeypatch)
+     await _start_loop_turn(sessions, model)
+     prompt = await peer.prompt(session_id)
+-    await asyncio.wait_for(prepared.wait(), timeout=10)
++    await asyncio.wait_for(prepared.wait(), timeout=60)
+ 
+     monkeypatch.setattr(AcpSession, "unsolicited_event_arrived", lambda _self: None)
+     model.release.set()
+@@ -562,7 +562,7 @@ async def test_a_prompt_waits_for_the_loop_turn_to_settle_before_it_starts(
+     prepared = _signal_when_prompt_prepared(sessions, monkeypatch)
+     await _start_loop_turn(sessions, model)
+     prompt = await peer.prompt(session_id)
+-    await asyncio.wait_for(prepared.wait(), timeout=10)
++    await asyncio.wait_for(prepared.wait(), timeout=60)
+     runtime = sessions.current.resources.runtime
+     refresh = runtime.refresh
+     slowed: list[bool] = []
+@@ -580,7 +580,7 @@ async def test_a_prompt_waits_for_the_loop_turn_to_settle_before_it_starts(
+ 
+     monkeypatch.setattr(runtime, "refresh", slow_first_refresh)
+     model.release.set()
+-    response = await asyncio.wait_for(prompt, timeout=10)
++    response = await asyncio.wait_for(prompt, timeout=60)
+ 
+     assert settled
+     assert response["result"]["stopReason"] == "end_turn"
+diff --git a/tests/acp/test_session_delete.py b/tests/acp/test_session_delete.py
+index 12067cd..5129755 100644
+--- a/tests/acp/test_session_delete.py
++++ b/tests/acp/test_session_delete.py
+@@ -214,7 +214,7 @@ async def test_session_delete_request_on_the_wire_removes_a_saved_session(
+         }
+         peer_writer.write(json.dumps(request).encode() + b"\n")
+         await peer_writer.drain()
+-        line = await asyncio.wait_for(peer_reader.readline(), timeout=10)
++        line = await asyncio.wait_for(peer_reader.readline(), timeout=60)
+     finally:
+         await connection.close()
+         await agent.close()
+diff --git a/tests/core/test_history_properties.py b/tests/core/test_history_properties.py
+index 08b806c..b28d172 100644
+--- a/tests/core/test_history_properties.py
++++ b/tests/core/test_history_properties.py
+@@ -232,7 +232,7 @@ def _disk_lines(state: FileState) -> list[str]:
+ 
+ 
+ # All 400 cases share one timeout; allow for slower CI workers.
+-@pytest.mark.timeout(30)
++@pytest.mark.timeout(300)
+ def test_manual_edits_during_review_stay_projectable() -> None:
+     """A review session that interleaves decisions (persisted, like the manager's
+     decide-then-write flow) with genuine manual disk edits.
+diff --git a/tests/core/test_review_manager_properties.py b/tests/core/test_review_manager_properties.py
+index e73e98f..4988780 100644
+--- a/tests/core/test_review_manager_properties.py
++++ b/tests/core/test_review_manager_properties.py
+@@ -164,7 +164,7 @@ def _disk(tmp: Path) -> dict[str, str]:
+ SEEDS = range(20)
+ 
+ 
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ def test_revert_all_restores_every_original(tmp_path: Path) -> None:
+     for seed in SEEDS:
+         seed_path = tmp_path / str(seed)
+@@ -178,7 +178,7 @@ def test_revert_all_restores_every_original(tmp_path: Path) -> None:
+         assert _disk(seed_path) == originals, f"seed={seed}: revert-all != originals"
+ 
+ 
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ def test_approve_all_leaves_disk_unchanged(tmp_path: Path) -> None:
+     for seed in SEEDS:
+         seed_path = tmp_path / str(seed)
+@@ -195,7 +195,7 @@ def test_approve_all_leaves_disk_unchanged(tmp_path: Path) -> None:
+         assert _disk(seed_path) == final, f"seed={seed}: approve-all changed disk"
+ 
+ 
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ def test_incremental_per_turn_revert_restores_originals(tmp_path: Path) -> None:
+     for seed in SEEDS:
+         seed_path = tmp_path / str(seed)
+diff --git a/tests/core/test_worktree.py b/tests/core/test_worktree.py
+index a19f879..3fbdf60 100644
+--- a/tests/core/test_worktree.py
++++ b/tests/core/test_worktree.py
+@@ -1477,7 +1477,7 @@ def test_a_concurrent_prune_keeps_the_limit_when_the_first_removal_fails(
+     assert not newest.root.exists()
+ 
+ 
+-@pytest.mark.timeout(120)
++@pytest.mark.timeout(300)
+ def test_prune_does_not_block_other_worktrees_while_it_snapshots_one(
+     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+ ) -> None:
+diff --git a/tests/core/utils/test_windows_job_process.py b/tests/core/utils/test_windows_job_process.py
+index d526689..a0d4ff4 100644
+--- a/tests/core/utils/test_windows_job_process.py
++++ b/tests/core/utils/test_windows_job_process.py
+@@ -1225,7 +1225,7 @@ def test_surfaces_driver_stderr_when_driver_wait_times_out_while_running(
+                 proc.wait(timeout=2.0)
+ 
+ 
+-@pytest.mark.timeout(30)
++@pytest.mark.timeout(300)
+ @pytest.mark.parametrize("mode", ["cancel_live", "cancel_exited"])
+ @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows Proactor Job test")
+ def test_windows_native_proactor_terminate_stops_live_and_exited_leader_before_close(
+@@ -1235,7 +1235,7 @@ def test_windows_native_proactor_terminate_stops_live_and_exited_leader_before_c
+     _run_outer_job_scenario(tmp_path, mode)
+ 
+ 
+-@pytest.mark.timeout(30)
++@pytest.mark.timeout(300)
+ @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows Proactor Job test")
+ def test_windows_native_proactor_terminate_cleans_up_child_holding_inherited_pipe(
+     tmp_path: Path,
+@@ -1248,7 +1248,7 @@ def test_windows_native_proactor_terminate_cleans_up_child_holding_inherited_pip
+     )
+ 
+ 
+-@pytest.mark.timeout(30)
++@pytest.mark.timeout(300)
+ @pytest.mark.parametrize("exit_code", [0, 7])
+ @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows Proactor Job test")
+ def test_windows_native_proactor_release_on_exit_preserves_child_in_outer_job(
+@@ -1288,7 +1288,7 @@ def test_windows_native_proactor_release_on_exit_preserves_child_in_outer_job(
+             child_handle.terminate_and_close()
+ 
+ 
+-@pytest.mark.timeout(30)
++@pytest.mark.timeout(300)
+ @pytest.mark.parametrize("mode", ["startup_cancel", "fail_assign", "fail_resume"])
+ @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows Proactor Job test")
+ def test_windows_native_proactor_startup_cancel_and_setup_failures_clean_up(
+diff --git a/tests/e2e/agent_loop_characterization/test_resume.py b/tests/e2e/agent_loop_characterization/test_resume.py
+index e0a6d52..bb9c65a 100644
+--- a/tests/e2e/agent_loop_characterization/test_resume.py
++++ b/tests/e2e/agent_loop_characterization/test_resume.py
+@@ -160,7 +160,7 @@ def _resume_tool_history_factory(
+     return assistant_text_chunks(RESUME_RESUMED_TURN_RESPONSE, created=60)
+ 
+ 
+-@pytest.mark.timeout(45)
++@pytest.mark.timeout(300)
+ @pytest.mark.unified_default
+ @pytest.mark.parametrize(
+     "streaming_mock_server",
+diff --git a/tests/e2e/agent_loop_characterization/test_subagents.py b/tests/e2e/agent_loop_characterization/test_subagents.py
+index e02ac5c..b6d5453 100644
+--- a/tests/e2e/agent_loop_characterization/test_subagents.py
++++ b/tests/e2e/agent_loop_characterization/test_subagents.py
+@@ -94,7 +94,7 @@ def _spawn_subagent_factory(
+     return assistant_text_chunks("Waiting for the subagent.", created=120)
+ 
+ 
+-@pytest.mark.timeout(45)
++@pytest.mark.timeout(300)
+ @pytest.mark.unified_default
+ @pytest.mark.parametrize(
+     "streaming_mock_server",
+@@ -204,7 +204,7 @@ def _waiting_parent_factory(
+     return assistant_text_chunks(PARENT_ANSWER, created=110)
+ 
+ 
+-@pytest.mark.timeout(45)
++@pytest.mark.timeout(300)
+ @pytest.mark.unified_default
+ @pytest.mark.parametrize(
+     "streaming_mock_server",
+diff --git a/tests/e2e/agent_loop_characterization/test_tool_execution.py b/tests/e2e/agent_loop_characterization/test_tool_execution.py
+index 6e3b414..7cabb82 100644
+--- a/tests/e2e/agent_loop_characterization/test_tool_execution.py
++++ b/tests/e2e/agent_loop_characterization/test_tool_execution.py
+@@ -124,7 +124,7 @@ def _reasoning_continues_after_tool_call_factory(
+     return assistant_text_chunks("Todo check complete.", created=210)
+ 
+ 
+-@pytest.mark.timeout(25)
++@pytest.mark.timeout(300)
+ @pytest.mark.parametrize(
+     "streaming_mock_server",
+     [
+@@ -172,7 +172,7 @@ def test_reasoning_and_text_after_tool_call_reusing_message_id_does_not_crash_th
+     )
+ 
+ 
+-@pytest.mark.timeout(25)
++@pytest.mark.timeout(300)
+ @pytest.mark.parametrize(
+     "streaming_mock_server",
+     [pytest.param(_denied_bash_factory, id="denied-bash-tool")],
+@@ -221,7 +221,7 @@ def test_denylisted_bash_tool_does_not_run_and_is_reported_to_the_model(
+     )
+ 
+ 
+-@pytest.mark.timeout(40)
++@pytest.mark.timeout(300)
+ @pytest.mark.unified_default
+ @pytest.mark.parametrize(
+     "streaming_mock_server",
+@@ -279,7 +279,7 @@ def test_failed_bash_tool_result_is_reported_to_the_model_and_turn_recovers(
+     )
+ 
+ 
+-@pytest.mark.timeout(25)
++@pytest.mark.timeout(300)
+ @pytest.mark.parametrize(
+     "streaming_mock_server",
+     [pytest.param(_multi_tool_turn_factory, id="multi-tool-turn")],
+diff --git a/tests/e2e/agent_loop_characterization/test_tool_permissions.py b/tests/e2e/agent_loop_characterization/test_tool_permissions.py
+index e8d3618..071d8d7 100644
+--- a/tests/e2e/agent_loop_characterization/test_tool_permissions.py
++++ b/tests/e2e/agent_loop_characterization/test_tool_permissions.py
+@@ -82,7 +82,7 @@ def _session_permission_factory(
+     )
+ 
+ 
+-@pytest.mark.timeout(35)
++@pytest.mark.timeout(300)
+ @pytest.mark.unified_default
+ @pytest.mark.parametrize(
+     "streaming_mock_server",
+@@ -165,7 +165,7 @@ def test_write_file_approval_creates_file_and_rejection_leaves_file_absent(
+     )
+ 
+ 
+-@pytest.mark.timeout(40)
++@pytest.mark.timeout(300)
+ @pytest.mark.unified_default
+ @pytest.mark.parametrize(
+     "streaming_mock_server",
+diff --git a/tests/e2e/agent_loop_characterization/test_user_interaction.py b/tests/e2e/agent_loop_characterization/test_user_interaction.py
+index a253687..a8f96fb 100644
+--- a/tests/e2e/agent_loop_characterization/test_user_interaction.py
++++ b/tests/e2e/agent_loop_characterization/test_user_interaction.py
+@@ -62,7 +62,7 @@ def _ask_user_question_factory(
+     return assistant_text_chunks("The selected mode was Fast.", created=80)
+ 
+ 
+-@pytest.mark.timeout(25)
++@pytest.mark.timeout(300)
+ @pytest.mark.unified_default
+ @pytest.mark.parametrize(
+     "streaming_mock_server",
+diff --git a/tests/e2e/test_cli_tui_hooks.py b/tests/e2e/test_cli_tui_hooks.py
+index 5fcb9da..acfbaf0 100644
+--- a/tests/e2e/test_cli_tui_hooks.py
++++ b/tests/e2e/test_cli_tui_hooks.py
+@@ -49,7 +49,7 @@ def _setup_recording_hook(vibe_home: Path, invocation_path: Path) -> None:
+ 
+ 
+ @pytest.mark.unified_default
+-@pytest.mark.timeout(20)
++@pytest.mark.timeout(300)
+ def test_spawn_cli_runs_configured_hook_after_turn(
+     streaming_mock_server: StreamingMockServer,
+     setup_e2e_env: None,
+@@ -96,7 +96,7 @@ def test_spawn_cli_runs_configured_hook_after_turn(
+ 
+ 
+ @pytest.mark.unified_default
+-@pytest.mark.timeout(20)
++@pytest.mark.timeout(300)
+ def test_spawn_cli_runs_post_agent_hooks_scoped_to_the_main_agent(
+     streaming_mock_server: StreamingMockServer,
+     setup_e2e_env: None,
+diff --git a/tests/e2e/test_cli_tui_onboarding.py b/tests/e2e/test_cli_tui_onboarding.py
+index 68b4032..95f745c 100644
+--- a/tests/e2e/test_cli_tui_onboarding.py
++++ b/tests/e2e/test_cli_tui_onboarding.py
+@@ -8,7 +8,7 @@ import pytest
+ from tests.e2e.common import SpawnedVibeProcessFixture, ansi_tolerant_pattern
+ 
+ 
+-@pytest.mark.timeout(15)
++@pytest.mark.timeout(300)
+ def test_spawn_cli_shows_onboarding_when_api_key_missing(
+     tmp_path: Path,
+     e2e_workdir: Path,
+diff --git a/tests/e2e/test_cli_tui_session_exit.py b/tests/e2e/test_cli_tui_session_exit.py
+index 4808076..50a9f97 100644
+--- a/tests/e2e/test_cli_tui_session_exit.py
++++ b/tests/e2e/test_cli_tui_session_exit.py
+@@ -133,7 +133,7 @@ def _finish_turn(
+     )
+ 
+ 
+-@pytest.mark.timeout(30)
++@pytest.mark.timeout(300)
+ @pytest.mark.unified_default
+ @pytest.mark.parametrize(
+     "streaming_mock_server",
+diff --git a/tests/e2e/test_cli_tui_streaming.py b/tests/e2e/test_cli_tui_streaming.py
+index a6671a0..80b1f2b 100644
+--- a/tests/e2e/test_cli_tui_streaming.py
++++ b/tests/e2e/test_cli_tui_streaming.py
+@@ -15,7 +15,7 @@ from tests.e2e.common import (
+ from tests.e2e.mock_server import StreamingMockServer
+ 
+ 
+-@pytest.mark.timeout(15)
++@pytest.mark.timeout(300)
+ def test_spawn_cli_to_send_and_receive_message(
+     streaming_mock_server: StreamingMockServer,
+     setup_e2e_env: None,
+diff --git a/tests/e2e/test_cli_tui_tool_approval.py b/tests/e2e/test_cli_tui_tool_approval.py
+index f300916..03154ff 100644
+--- a/tests/e2e/test_cli_tui_tool_approval.py
++++ b/tests/e2e/test_cli_tui_tool_approval.py
+@@ -61,7 +61,7 @@ def _tool_call_factory(
+     ]
+ 
+ 
+-@pytest.mark.timeout(25)
++@pytest.mark.timeout(300)
+ @pytest.mark.unified_default
+ @pytest.mark.parametrize(
+     "streaming_mock_server",
+diff --git a/tests/e2e/test_programmatic_agent_socket.py b/tests/e2e/test_programmatic_agent_socket.py
+index d52da50..60ce026 100644
+--- a/tests/e2e/test_programmatic_agent_socket.py
++++ b/tests/e2e/test_programmatic_agent_socket.py
+@@ -35,7 +35,7 @@ from tests.stubs.fake_agent_server import (
+ )
+ from vibe.app_server.run_export import RunExport
+ 
+-pytestmark = [pytest.mark.timeout(90), pytest.mark.usefixtures("setup_e2e_env")]
++pytestmark = [pytest.mark.timeout(300), pytest.mark.usefixtures("setup_e2e_env")]
+ 
+ _MARKER = "ran-here.txt"
+ 
+diff --git a/tests/e2e/test_programmatic_agent_socket_subagents.py b/tests/e2e/test_programmatic_agent_socket_subagents.py
+index c6bb7bf..6b62257 100644
+--- a/tests/e2e/test_programmatic_agent_socket_subagents.py
++++ b/tests/e2e/test_programmatic_agent_socket_subagents.py
+@@ -27,7 +27,7 @@ from tests.stubs.fake_agent_server import (
+ from tests.stubs.subagent_programs import spawn_and_wait, spawn_only
+ 
+ pytestmark = [
+-    pytest.mark.timeout(90),
++    pytest.mark.timeout(300),
+     pytest.mark.usefixtures("setup_e2e_env", "rust_cli"),
+ ]
+ 
+diff --git a/tests/e2e/test_programmatic_background_processes.py b/tests/e2e/test_programmatic_background_processes.py
+index f759a8f..802732a 100644
+--- a/tests/e2e/test_programmatic_background_processes.py
++++ b/tests/e2e/test_programmatic_background_processes.py
+@@ -29,7 +29,7 @@ from tests.stubs.fake_agent_server import (
+     serving_in_background,
+ )
+ 
+-pytestmark = [pytest.mark.timeout(90), pytest.mark.usefixtures("setup_e2e_env")]
++pytestmark = [pytest.mark.timeout(300), pytest.mark.usefixtures("setup_e2e_env")]
+ 
+ _PROCESS_START = (
+     "async function main() {"
+diff --git a/tests/e2e/test_programmatic_config_keys.py b/tests/e2e/test_programmatic_config_keys.py
+index a7f441d..b491305 100644
+--- a/tests/e2e/test_programmatic_config_keys.py
++++ b/tests/e2e/test_programmatic_config_keys.py
+@@ -24,7 +24,7 @@ from tests.stubs.fake_agent_server import (
+ )
+ 
+ pytestmark = [
+-    pytest.mark.timeout(120),
++    pytest.mark.timeout(300),
+     pytest.mark.usefixtures("setup_e2e_env", "rust_cli"),
+ ]
+ 
+diff --git a/tests/e2e/test_programmatic_headless_contract.py b/tests/e2e/test_programmatic_headless_contract.py
+index f8889cc..6aeab48 100644
+--- a/tests/e2e/test_programmatic_headless_contract.py
++++ b/tests/e2e/test_programmatic_headless_contract.py
+@@ -35,7 +35,7 @@ from vibe import __version__
+ from vibe.app_server.run_export import RunUsage
+ from vibe.core.config._defaults import DEFAULT_OUTPUT_LIMIT_RETRIES
+ 
+-pytestmark = [pytest.mark.timeout(90), pytest.mark.usefixtures("setup_e2e_env")]
++pytestmark = [pytest.mark.timeout(300), pytest.mark.usefixtures("setup_e2e_env")]
+ 
+ # Counts from process start: on a loaded machine it can land before the tool starts.
+ _TIME_LIMIT_S = 8
+diff --git a/tests/e2e/test_programmatic_reasoning_effort.py b/tests/e2e/test_programmatic_reasoning_effort.py
+index c9676cf..eb3082f 100644
+--- a/tests/e2e/test_programmatic_reasoning_effort.py
++++ b/tests/e2e/test_programmatic_reasoning_effort.py
+@@ -19,7 +19,7 @@ from tests.e2e.agent_loop_characterization.support import assistant_text_chunks
+ from tests.e2e.common import read_export, run_vibe_headless, write_e2e_config
+ from tests.e2e.mock_server import ChatCompletionsRequestPayload, StreamingMockServer
+ 
+-pytestmark = [pytest.mark.timeout(90), pytest.mark.usefixtures("setup_e2e_env")]
++pytestmark = [pytest.mark.timeout(300), pytest.mark.usefixtures("setup_e2e_env")]
+ 
+ # A name the known-model table matches to its Mistral Large 4 row, served by a
+ # deployment that takes low, high and max.
+diff --git a/tests/e2e/test_programmatic_subagents.py b/tests/e2e/test_programmatic_subagents.py
+index ede8c4b..99c80df 100644
+--- a/tests/e2e/test_programmatic_subagents.py
++++ b/tests/e2e/test_programmatic_subagents.py
+@@ -17,7 +17,7 @@ from tests.e2e.agent_loop_characterization.support import (
+ from tests.e2e.common import read_export_config, run_vibe_headless, write_e2e_config
+ from tests.e2e.mock_server import ChatCompletionsRequestPayload, StreamingMockServer
+ 
+-pytestmark = [pytest.mark.timeout(90), pytest.mark.usefixtures("setup_e2e_env")]
++pytestmark = [pytest.mark.timeout(300), pytest.mark.usefixtures("setup_e2e_env")]
+ 
+ 
+ def _search_for_subagents_then_answer(
+diff --git a/tests/e2e/test_run_server_process.py b/tests/e2e/test_run_server_process.py
+index c72c8aa..6dbd50d 100644
+--- a/tests/e2e/test_run_server_process.py
++++ b/tests/e2e/test_run_server_process.py
+@@ -33,7 +33,7 @@ from tests.stubs.fake_agent_server import (
+ from tests.stubs.subagent_programs import spawn_and_wait
+ 
+ pytestmark = [
+-    pytest.mark.timeout(120),
++    pytest.mark.timeout(300),
+     pytest.mark.usefixtures("setup_e2e_env", "rust_cli"),
+ ]
+ 
+diff --git a/tests/e2e/test_rust_cli_app_server_lifetime.py b/tests/e2e/test_rust_cli_app_server_lifetime.py
+index edbeba2..92e93f2 100644
+--- a/tests/e2e/test_rust_cli_app_server_lifetime.py
++++ b/tests/e2e/test_rust_cli_app_server_lifetime.py
+@@ -28,7 +28,7 @@ from tests.e2e.common import RUST_CLI_ENV, still_running
+ from tests.e2e.mock_server import ChatCompletionsRequestPayload
+ 
+ pytestmark = [
+-    pytest.mark.timeout(120),
++    pytest.mark.timeout(300),
+     pytest.mark.usefixtures("setup_e2e_env", "rust_cli"),
+     pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell and signals"),
+ ]
+diff --git a/tests/scripts/perf/test_perf_counters.py b/tests/scripts/perf/test_perf_counters.py
+index 1d18546..37ea556 100644
+--- a/tests/scripts/perf/test_perf_counters.py
++++ b/tests/scripts/perf/test_perf_counters.py
+@@ -121,7 +121,7 @@ print((control / "snapshot-1.json").read_text())
+ """
+ 
+ 
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ def test_counts_file_work_spawns_and_store_reads_on_and_off_the_event_loop(
+     tmp_path: Path,
+ ) -> None:
+@@ -189,7 +189,7 @@ print(json.dumps({{"counts": probe.snapshot()["counts"], "posix_spawns": len(pos
+ """
+ 
+ 
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ def test_one_launch_through_posix_spawn_counts_one_spawn(tmp_path: Path) -> None:
+     if not subprocess._USE_POSIX_SPAWN:
+         pytest.skip("subprocess never takes its posix_spawn path on this platform")
+@@ -330,7 +330,7 @@ print(json.dumps({{
+ """
+ 
+ 
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ def test_http_client_creations_and_snapshot_os_fields_are_counted_lazily(
+     tmp_path: Path,
+ ) -> None:
+@@ -390,7 +390,7 @@ print(json.dumps({{
+ """
+ 
+ 
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ def test_http_hook_ignores_failed_inits_and_swallows_watcher_errors(
+     tmp_path: Path,
+ ) -> None:
+diff --git a/tests/scripts/perf/test_perf_shared.py b/tests/scripts/perf/test_perf_shared.py
+index 372194c..3a129d0 100644
+--- a/tests/scripts/perf/test_perf_shared.py
++++ b/tests/scripts/perf/test_perf_shared.py
+@@ -106,7 +106,7 @@ def test_classify_linux_fd_target(target: str, kind: str) -> None:
+     assert shared.classify_linux_fd_target(target) == kind
+ 
+ 
+-@pytest.mark.timeout(30)
++@pytest.mark.timeout(300)
+ def test_fake_mcp_stdio_round_trip() -> None:
+     mcp_script = Path(shared.__file__).with_name("fake_mcp.py")
+     requests = [
+@@ -166,7 +166,7 @@ print(json.dumps({{
+ 
+ 
+ @pytest.mark.parametrize("traced", [False, True])
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ def test_shared_probe_collects_light_and_traced_snapshots(
+     tmp_path: Path, traced: bool
+ ) -> None:
+@@ -222,7 +222,7 @@ print(json.dumps({{"none": none, "some": probe.take_snapshot(), "kept": len(kept
+ """
+ 
+ 
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ def test_shared_probe_reports_what_the_read_store_pools_hold(tmp_path: Path) -> None:
+     script = tmp_path / "probe_read_stores.py"
+     script.write_text(
+@@ -436,7 +436,7 @@ print(json.dumps({{"before": before, "after": after, "kept": len(kept)}}))
+ """
+ 
+ 
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ def test_shared_probe_counts_the_bytes_objects_the_process_holds(
+     tmp_path: Path,
+ ) -> None:
+@@ -484,7 +484,7 @@ print(json.dumps({{"before": before, "after": after}}))
+ """
+ 
+ 
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ @pytest.mark.parametrize("freeze", [True, False])
+ def test_shared_probe_counts_the_chunk_body_pool_once_even_after_gc_freeze(
+     tmp_path: Path, freeze: bool
+@@ -1061,7 +1061,7 @@ def _run_isolated_probe(script: Path, body: str) -> None:
+     subprocess.run([sys.executable, "-I", str(script)], check=True, timeout=45)
+ 
+ 
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ def test_shared_probe_excludes_self_cpu_and_does_not_retain_raw_snapshots(
+     tmp_path: Path,
+ ) -> None:
+@@ -1087,7 +1087,7 @@ def test_shared_probe_excludes_self_cpu_and_does_not_retain_raw_snapshots(
+ 
+ 
+ @pytest.mark.parametrize(("flag", "counted"), [("1", True), ("0", False)])
+-@pytest.mark.timeout(60)
++@pytest.mark.timeout(300)
+ def test_the_probe_counts_bytes_only_when_the_environment_asks(
+     tmp_path: Path, flag: str, counted: bool
+ ) -> None:
