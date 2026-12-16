@@ -191,6 +191,10 @@ build() {
     # recompile of all dependencies each time.
     export CARGO_TARGET_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cargo-target/mistral-vibe"
     mkdir -p "$CARGO_TARGET_DIR"
+    # CARGO_HOME is overridden above, so ~/.cargo/config.toml (which sets
+    # rustc-wrapper = "kache") is not read; set the wrapper explicitly so the
+    # C/Rust compile hits the shared kache cache instead of rebuilding cold.
+    export RUSTC_WRAPPER=kache
     # Sanitize the makepkg toolchain flags for the C compilers the build
     # drives (the onig_sys / aws-lc-sys build scripts of vibe-rs, and since
     # 3.2.0 the vendored miniaudio.c of the voice feature). -flto
