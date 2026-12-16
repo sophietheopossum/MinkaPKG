@@ -168,6 +168,11 @@ build() {
     unset RUSTC RUSTDOCFLAGS RUSTUP_HOME RUSTUP_TOOLCHAIN
     export CARGO_HOME="${srcdir}/cargo-home"
     mkdir -p "$CARGO_HOME"
+    # Keep the compiled dep tree outside $srcdir: makepkg re-clones the source
+    # into $srcdir on every build, which would wipe target/ and force a full
+    # recompile of all dependencies each time.
+    export CARGO_TARGET_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cargo-target/mistral-vibe"
+    mkdir -p "$CARGO_TARGET_DIR"
     # Sanitize the makepkg toolchain flags for the C compilers the build
     # drives (the onig_sys / aws-lc-sys build scripts of vibe-rs, and since
     # 3.2.0 the vendored miniaudio.c of the voice feature). -flto
