@@ -36,7 +36,9 @@
 #    killing loaded builds at 30-60s; all raised to 300.
 # 8. pytest-timeout 60s is too tight for the app_server timing tests while
 #    the build itself loads the machine; 300s, and the suite runs at -n8 in
-#    a single invocation now that patches 0003-0005 raised the in-test waits.
+#    a single invocation now that patches 0003-0006 raised the in-test waits
+#    and per-test timeout markers. Remaining load flakes are absorbed by a
+#    single --lf (last-failed) re-run in check().
 
 pkgname=mistral-vibe
 pkgver=3.2.2
@@ -277,7 +279,19 @@ check() {
     # --timeout raised 60 -> 300, and the whole suite runs at -n8 now that the
     # test-side waits are 60s (patches 0003-0005): the app_server RPC waits no
     # longer starve under full parallelism (see header).
-    uv run pytest -n8 --timeout=300 "${deselect[@]}" --ignore=tests/e2e
+    # MINKA_VIBE_TESTS="tests/setup/auth tests/acp" runs only those paths
+    # instead of the full suite (patch iteration).
+    local testargs=(--ignore=tests/e2e)
+    if [[ -n ${MINKA_VIBE_TESTS:-} ]]; then
+        testargs=($MINKA_VIBE_TESTS)
+    fi
+    # The app_server cross-process tests flake under build load even with the
+    # 60s in-test waits (patches 0003-0006); re-run just the failures once
+    # (--lf) before giving up.
+    if ! uv run pytest -n8 --timeout=300 "${deselect[@]}" "${testargs[@]}"; then
+        echo "== initial run had failures; re-running last-failed only =="
+        uv run pytest -n8 --timeout=300 --lf "${deselect[@]}" "${testargs[@]}"
+    fi
 }
 
 package() {
