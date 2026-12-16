@@ -31,9 +31,8 @@
 #    5/10s waits across all of tests/app_server (478 call sites) -> 60s.
 #    Negative asyncio.wait(timeout=5) assertions were deliberately kept.
 # 7. pytest-timeout 60s is too tight for the app_server timing tests while
-#    the build itself loads the machine; 300s. The app_server directory is
-#    also run at -n2 instead of -n4: its cross-process tests starve under
-#    full parallelism and fail with random TimeoutErrors.
+#    the build itself loads the machine; 300s, and the suite runs at -n8 in
+#    a single invocation now that patches 0003-0005 raised the in-test waits.
 
 pkgname=mistral-vibe
 pkgver=3.2.2
@@ -254,12 +253,10 @@ check() {
     # Run test suite in parallel, skip deselected and any e2e tests.
     # e2e tests are skipped in the AUR build as they require a specific environment
     # and are known to be flaky (timeout issues, TUI interaction, etc.)
-    # --timeout raised 60 -> 300: the app_server timing tests exceeded even 120s
-    # while the build itself loads the box (see header).
-    uv run pytest -n8 --timeout=300 "${deselect[@]}" --ignore=tests/e2e --ignore=tests/app_server
-    # app_server tests spawn subprocess servers whose RPC waits starve under
-    # full parallelism; run that directory with less contention (see header).
-    uv run pytest -n2 --timeout=300 tests/app_server
+    # --timeout raised 60 -> 300, and the whole suite runs at -n8 now that the
+    # test-side waits are 60s (patches 0003-0005): the app_server RPC waits no
+    # longer starve under full parallelism (see header).
+    uv run pytest -n8 --timeout=300 "${deselect[@]}" --ignore=tests/e2e
 }
 
 package() {
