@@ -19,8 +19,9 @@
 : ${_build_system_libs:=true} # use system libraries, reduces build time
 : ${_build_debug_symbols:=true} # line tables (function names and source lines) for crash
                                 # backtraces, kept in /usr/lib/debug; see _split_debug
-: ${_build_local_repos:=false} # true: build committed HEADs from MinkaDE floorp/* clones
-: ${_local_repos_root:=}
+# Normally build the Floorp working tree alongside the pinned Runtime.
+: ${_build_local_repos:=false} # build-local-package.sh selects commits for all three repos
+: "${_local_repos_root:=${startdir:-$PWD}/../../floorp}"
 : ${_local_floorp_ref:=branch=main}
 : ${_local_core_ref:=branch=main}
 
@@ -124,18 +125,16 @@ options=(
   !strip
 )
 
-_pkgsrc="Floorp-$pkgver"
+_pkgsrc="$_local_repos_root/Floorp"
 _pkgsrc_runtime="Floorp-Runtime-$_runtime_commit"
 _pkgsrc_core="floorp-projects.floorp-core"
 if [[ "${_build_local_repos::1}" == "t" ]]; then
-  : ${_local_repos_root:=${startdir:-$PWD}/../../floorp}
   _pkgsrc="Floorp-local-$pkgver"
   _pkgsrc_runtime="Floorp-Runtime-local-$_runtime_commit"
   _pkgsrc_core="floorp-projects.floorp-core-local"
 fi
 _pkgext="tar.gz"
 source=(
-  "$_pkgname-components-$pkgver.$_pkgext"::"https://github.com/Floorp-Projects/Floorp/archive/refs/tags/v$pkgver.$_pkgext"
   "$_pkgname-runtime-${_runtime_commit::7}.$_pkgext"::"https://github.com/sophietheopossum/Floorp-Runtime/archive/$_runtime_commit.$_pkgext"
   "$_pkgsrc_core"::"git+https://github.com/Floorp-Projects/Floorp-core.git"
   "$_pkgname.desktop"
@@ -148,21 +147,19 @@ source=(
 # No comments inside sha256sums=(): `minkarepo update floorp` runs updpkgsums,
 # which rewrites that array whole.
 sha256sums=(
-  '576e435724af0f7ce734bddfbbc964d2396b0abbe7deb297d6f846271fd19252'
   'SKIP'
   'SKIP'
   '8b38d000950cddd5fa0e1598540590af21f1aae1d30212fb11197c8526662604'
   '6319b6209509c2fb98f302fe187abeeab4783c198cb2941f2bcc7d851e84c973'
 )
 if [[ "${_build_local_repos::1}" == "t" ]]; then
-  source[0]="$_pkgsrc"::"git+file://$_local_repos_root/Floorp#$_local_floorp_ref"
-  source[1]="$_pkgsrc_runtime"::"git+file://$_local_repos_root/Floorp-Runtime#commit=$_runtime_commit"
-  source[2]="$_pkgsrc_core"::"git+file://$_local_repos_root/Floorp-core#$_local_core_ref"
-  # Every git source: once updpkgsums has run, sums[1] is the Runtime
-  # TARBALL's hash, which a git+file checkout can never match.
+  source[0]="$_pkgsrc_runtime"::"git+file://$_local_repos_root/Floorp-Runtime#commit=$_runtime_commit"
+  source[1]="$_pkgsrc_core"::"git+file://$_local_repos_root/Floorp-core#$_local_core_ref"
+  source+=("$_pkgsrc"::"git+file://$_local_repos_root/Floorp#$_local_floorp_ref")
+  # updpkgsums may have recorded the Runtime tarball's hash.
   sha256sums[0]='SKIP'
   sha256sums[1]='SKIP'
-  sha256sums[2]='SKIP'
+  sha256sums+=('SKIP')
 fi
 # There is no 0003 any more: it gave idle-memory-reclaim and tab-sleep-exclusion
 # `declare` fields so subclass initializers stopped undoing init(), and 12.21.0
@@ -215,12 +212,16 @@ _floorp_dropped_sha256='4cf22f8a75fac135618c6126cdfdbb59082db7e16841760b5c84d677
 prepare() (
   mkdir -p mozbuild
 
-  # prepare directories
-  # rsync of the directory, not `cp -r "$_pkgsrc"/*`: the glob skips dotfiles, and
-  # .npmrc is one of them (`@jsr:registry=`, which `deno install` needs to resolve
-  # bridge/loader-modules' @jsr dependency on a fresh tree). The placement was never
-  # the problem; see GIT_CEILING_DIRECTORIES in build().
-  rsync -aL --mkpath "$_pkgsrc/" "$_pkgsrc_runtime/noraneko/"
+  # Include uncommitted components and .npmrc (Deno's @jsr registry). Keep
+  # generated files in the build tree and drop sources removed between runs.
+  local _version
+  _version=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$_pkgsrc/package.json") || exit 1
+  if [[ $_version != "$pkgver" ]]; then
+    echo "==> ERROR: $_pkgsrc is Floorp $_version, but the PKGBUILD packages $pkgver" >&2
+    exit 1
+  fi
+  rsync -a --mkpath --delete --filter=':- .gitignore' \
+    --exclude={.git,.claude,.vscode,.secrets} "$_pkgsrc/" "$_pkgsrc_runtime/noraneko/" || exit 1
   rsync -aL --mkpath "$_pkgsrc_runtime/.github/assets/branding/" "$_pkgsrc_runtime/browser/branding/"
 
   # A second makepkg run extracts over the tree the first one patched: every file
