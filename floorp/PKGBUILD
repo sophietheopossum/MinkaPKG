@@ -19,7 +19,7 @@
 : ${_build_system_libs:=true} # use system libraries, reduces build time
 : ${_build_debug_symbols:=true} # line tables (function names and source lines) for crash
                                 # backtraces, kept in /usr/lib/debug; see _split_debug
-# Normally build the Floorp working tree alongside the pinned Runtime.
+# Normally build the Floorp working tree with the local Runtime's HEAD.
 : ${_build_local_repos:=false} # build-local-package.sh selects commits for all three repos
 : "${_local_repos_root:=${startdir:-$PWD}/../../floorp}"
 : ${_local_floorp_ref:=branch=main}
@@ -29,11 +29,6 @@
 
 : ${_install_path:=usr/lib}
 : ${_wmclass:=floorp}
-
-: ${_runtime_commit:=a91c2b6d3072489563134951dc0b1d439b5d8c21}
-# Her nora-0.2.0 fork carries the Linux sources for Floorp 12.21.6 (Firefox
-# 162.0.1) plus viewport-fix and backports-162. The tarball needs a commit
-# pushed to the fork. build-local-package.sh uses the local clone's HEAD.
 
 _pkgname="floorp"
 pkgname="$_pkgname"
@@ -125,17 +120,24 @@ options=(
   !strip
 )
 
+# An uninitialised submodule must never resolve to the parent repo's HEAD.
+_runtime_repo="$_local_repos_root/Floorp-Runtime"
+_runtime_commit=$(git -C "$_runtime_repo" --git-dir=.git rev-parse \
+  --verify --end-of-options "${_runtime_commit:-HEAD}^{commit}") || {
+  echo "==> ERROR: Cannot resolve the Runtime revision in $_runtime_repo" >&2
+  return 1
+}
+# Keep the same revision when makepkg re-reads the PKGBUILD under fakeroot.
+export _runtime_commit
+
 _pkgsrc="$_local_repos_root/Floorp"
 _pkgsrc_runtime="Floorp-Runtime-$_runtime_commit"
 _pkgsrc_core="floorp-projects.floorp-core"
 if [[ "${_build_local_repos::1}" == "t" ]]; then
   _pkgsrc="Floorp-local-$pkgver"
-  _pkgsrc_runtime="Floorp-Runtime-local-$_runtime_commit"
   _pkgsrc_core="floorp-projects.floorp-core-local"
 fi
-_pkgext="tar.gz"
 source=(
-  "$_pkgname-runtime-${_runtime_commit::7}.$_pkgext"::"https://github.com/sophietheopossum/Floorp-Runtime/archive/$_runtime_commit.$_pkgext"
   "$_pkgsrc_core"::"git+https://github.com/Floorp-Projects/Floorp-core.git"
   "$_pkgname.desktop"
   # 0002 only drops MOZ_APP_VENDOR from the branding's configure.sh (a confvars
@@ -148,17 +150,12 @@ source=(
 # which rewrites that array whole.
 sha256sums=(
   'SKIP'
-  'SKIP'
   '8b38d000950cddd5fa0e1598540590af21f1aae1d30212fb11197c8526662604'
   '6319b6209509c2fb98f302fe187abeeab4783c198cb2941f2bcc7d851e84c973'
 )
 if [[ "${_build_local_repos::1}" == "t" ]]; then
-  source[0]="$_pkgsrc_runtime"::"git+file://$_local_repos_root/Floorp-Runtime#commit=$_runtime_commit"
-  source[1]="$_pkgsrc_core"::"git+file://$_local_repos_root/Floorp-core#$_local_core_ref"
+  source[0]="$_pkgsrc_core"::"git+file://$_local_repos_root/Floorp-core#$_local_core_ref"
   source+=("$_pkgsrc"::"git+file://$_local_repos_root/Floorp#$_local_floorp_ref")
-  # updpkgsums may have recorded the Runtime tarball's hash.
-  sha256sums[0]='SKIP'
-  sha256sums[1]='SKIP'
   sha256sums+=('SKIP')
 fi
 # There is no 0003 any more: it gave idle-memory-reclaim and tab-sleep-exclusion
@@ -212,24 +209,29 @@ _floorp_dropped_sha256='4cf22f8a75fac135618c6126cdfdbb59082db7e16841760b5c84d677
 prepare() (
   mkdir -p mozbuild
 
-  # Include uncommitted components and .npmrc (Deno's @jsr registry). Keep
-  # generated files in the build tree and drop sources removed between runs.
   local _version
   _version=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$_pkgsrc/package.json") || exit 1
   if [[ $_version != "$pkgver" ]]; then
     echo "==> ERROR: $_pkgsrc is Floorp $_version, but the PKGBUILD packages $pkgver" >&2
     exit 1
   fi
+
+  # Export just the source tree. Keep patches and build output out of the checkout.
+  echo "==> Exporting Floorp-Runtime $_runtime_commit"
+  (
+    set -o pipefail
+    git -C "$_runtime_repo" --git-dir=.git archive --prefix="$_pkgsrc_runtime/" "$_runtime_commit" |
+      bsdtar -xf -
+  ) || exit 1
+
+  # Include uncommitted components and .npmrc (Deno's @jsr registry). Keep
+  # generated files in the build tree and drop sources removed between runs.
   rsync -a --mkpath --delete --filter=':- .gitignore' \
     --exclude={.git,.claude,.vscode,.secrets} "$_pkgsrc/" "$_pkgsrc_runtime/noraneko/" || exit 1
   rsync -aL --mkpath "$_pkgsrc_runtime/.github/assets/branding/" "$_pkgsrc_runtime/browser/branding/"
 
-  # A second makepkg run extracts over the tree the first one patched: every file
-  # Floorp's patches MODIFIED is pristine again, but a file one of them CREATED is
-  # still there, and `git apply` then refuses that patch in both directions
-  # ("already exists in working directory"). Remove such leftovers, so the tree is
-  # the tarball's again. upstream/macos-app-shim-pwa-input-and-compositor.patch
-  # (new in the 12.20.1 runtime) is the first patch that creates a file.
+  # Re-extracting the same revision restores modified files. Remove files the
+  # patches created on a previous build so git apply can create them again.
   local _p _created
   for _p in "$_pkgsrc_runtime"/.github/patches/{upstream,packaging}/*.patch; do
     while IFS= read -r _created; do
@@ -477,9 +479,8 @@ build() (
         echo "==> ERROR: $i is neither in the tree nor out of it" >&2
         exit 1
       fi
-      # makepkg without -e has just extracted the tarball's file over the patched one,
-      # with the tarball's date: older than the object an earlier build() compiled
-      # from the patched file. make would keep that object, and the check with it.
+      # The restored file carries the commit date. Touch it so make rebuilds
+      # any newer object compiled with the unwanted check on a previous run.
       local _dropped_src
       _dropped_src=$(sed -n 's#^+++ b/##p' "$i")
       if [[ ! -f "$_dropped_src" ]]; then
