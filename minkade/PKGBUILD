@@ -14,7 +14,7 @@ license=('MIT' 'MPL-2.0')
 # shell's script, and MinkaSyu's tools (pacman reads, paru applies, meld
 # compares, appstream describes).
 depends=('glibc' 'libgcc' 'libinput' 'seatd' 'mesa' 'systemd-libs' 'libxkbcommon'
-         'fontconfig' 'lcms2' 'libxcb' 'xcb-util-cursor' 'libpipewire'
+         'fontconfig' 'lcms2' 'pixman' 'libxcb' 'xcb-util-cursor' 'libpipewire'
          'libglvnd' 'wayland' 'vulkan-icd-loader'
          'xorg-xwayland' 'pipewire' 'xdg-desktop-portal' 'xdg-desktop-portal-gtk'
          'python'
