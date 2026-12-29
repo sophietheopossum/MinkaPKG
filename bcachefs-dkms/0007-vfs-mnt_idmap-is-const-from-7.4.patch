@@ -1,0 +1,332 @@
+Subject: vfs: struct mnt_idmap is const from 7.4
+
+7.4 made struct mnt_idmap const in the inode operations and in
+xattr_handler->set(), so none of the operation tables build. bch2_mnt_idmap
+is const from 7.4 and as it was before.
+
+Upstream did the same in its Rust code (a9c5cdeda1, 838716fa13), which 1.39
+does not have.
+---
+diff --git a/fs/bcachefs.h b/fs/bcachefs.h
+index 7bffd0907..2fa9ffed9 100644
+--- a/fs/bcachefs.h
++++ b/fs/bcachefs.h
+@@ -67,6 +67,13 @@
+ #define system_dfl_wq	system_unbound_wq
+ #endif
+ 
++/* struct mnt_idmap is const throughout the VFS from 7.4 */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7,4,0)
++#define bch2_mnt_idmap	const struct mnt_idmap
++#else
++#define bch2_mnt_idmap	struct mnt_idmap
++#endif
++
+ static inline struct workqueue_struct *bch2_system_dfl_wq(void)
+ {
+ 	return system_dfl_wq;
+diff --git a/fs/fs/acl.c b/fs/fs/acl.c
+index 42db58749..d6b65cf47 100644
+--- a/fs/fs/acl.c
++++ b/fs/fs/acl.c
+@@ -367,7 +367,7 @@ int bch2_set_acl_trans(struct btree_trans *trans, subvol_inum inum,
+ }
+ 
+ static int __bch2_set_acl(struct btree_trans *trans,
+-			  struct mnt_idmap *idmap,
++			  bch2_mnt_idmap *idmap,
+ 			  struct bch_inode_info *inode,
+ 			  struct posix_acl *acl, int type)
+ {
+@@ -396,7 +396,7 @@ static int __bch2_set_acl(struct btree_trans *trans,
+ 	return 0;
+ }
+ 
+-int bch2_set_acl(struct mnt_idmap *idmap,
++int bch2_set_acl(bch2_mnt_idmap *idmap,
+ 		 struct dentry *dentry,
+ 		 struct posix_acl *acl, int type)
+ {
+diff --git a/fs/fs/acl.h b/fs/fs/acl.h
+index 01cf21c5a..accb79a2c 100644
+--- a/fs/fs/acl.h
++++ b/fs/fs/acl.h
+@@ -33,7 +33,7 @@ struct posix_acl *bch2_get_acl(struct inode *, int, bool);
+ int bch2_set_acl_trans(struct btree_trans *, subvol_inum,
+ 		       struct bch_inode_unpacked *,
+ 		       struct posix_acl *, int);
+-int bch2_set_acl(struct mnt_idmap *, struct dentry *, struct posix_acl *, int);
++int bch2_set_acl(bch2_mnt_idmap *, struct dentry *, struct posix_acl *, int);
+ int bch2_acl_chmod(struct btree_trans *, subvol_inum,
+ 		   struct bch_inode_unpacked *,
+ 		   umode_t, struct posix_acl **);
+diff --git a/fs/fs/xattr.c b/fs/fs/xattr.c
+index 42c893fa2..c2eaee71a 100644
+--- a/fs/fs/xattr.c
++++ b/fs/fs/xattr.c
+@@ -355,7 +355,7 @@ static int bch2_xattr_get_handler(const struct xattr_handler *handler,
+ }
+ 
+ static int bch2_xattr_set_handler(const struct xattr_handler *handler,
+-				  struct mnt_idmap *idmap,
++				  bch2_mnt_idmap *idmap,
+ 				  struct dentry *dentry, struct inode *vinode,
+ 				  const char *name, const void *value,
+ 				  size_t size, int flags)
+@@ -501,7 +501,7 @@ static int inode_opt_set_fn(struct btree_trans *trans,
+ }
+ 
+ static int __bch2_xattr_bcachefs_set(const struct xattr_handler *handler,
+-				     struct mnt_idmap *idmap,
++				     bch2_mnt_idmap *idmap,
+ 				     struct dentry *dentry, struct inode *vinode,
+ 				     const char *name, const void *value,
+ 				     size_t size, int flags)
+@@ -574,7 +574,7 @@ static int __bch2_xattr_bcachefs_set(const struct xattr_handler *handler,
+ }
+ 
+ static int bch2_xattr_bcachefs_set(const struct xattr_handler *handler,
+-				   struct mnt_idmap *idmap,
++				   bch2_mnt_idmap *idmap,
+ 				   struct dentry *dentry, struct inode *vinode,
+ 				   const char *name, const void *value,
+ 				   size_t size, int flags)
+@@ -600,7 +600,7 @@ static int bch2_xattr_bcachefs_get_effective(
+ 
+ /* Noop - xattrs in the bcachefs_effective namespace are inherited */
+ static int bch2_xattr_bcachefs_set_effective(const struct xattr_handler *handler,
+-				   struct mnt_idmap *idmap,
++				   bch2_mnt_idmap *idmap,
+ 				   struct dentry *dentry, struct inode *vinode,
+ 				   const char *name, const void *value,
+ 				   size_t size, int flags)
+diff --git a/fs/vfs/fs.c b/fs/vfs/fs.c
+index da7e4028b..1ff8ce7da 100644
+--- a/fs/vfs/fs.c
++++ b/fs/vfs/fs.c
+@@ -731,7 +731,7 @@ static int bch2_inode_init_security(struct btree_trans *trans,
+ DEFINE_FREE(posix_acl, struct posix_acl *, posix_acl_release(_T))
+ 
+ struct bch_inode_info *
+-__bch2_create(struct mnt_idmap *idmap,
++__bch2_create(bch2_mnt_idmap *idmap,
+ 	      struct bch_inode_info *dir, struct dentry *dentry,
+ 	      umode_t mode, dev_t rdev, subvol_inum snapshot_src,
+ 	      unsigned flags)
+@@ -1072,7 +1072,7 @@ static struct dentry *bch2_lookup(struct inode *vdir, struct dentry *dentry,
+ 	return d_splice_alias(vinode, dentry);
+ }
+ 
+-static int bch2_mknod(struct mnt_idmap *idmap,
++static int bch2_mknod(bch2_mnt_idmap *idmap,
+ 		      struct inode *vdir, struct dentry *dentry,
+ 		      umode_t mode, dev_t rdev)
+ {
+@@ -1089,11 +1089,11 @@ static int bch2_mknod(struct mnt_idmap *idmap,
+ }
+ 
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
+-static int bch2_create(struct mnt_idmap *idmap,
++static int bch2_create(bch2_mnt_idmap *idmap,
+ 		       struct inode *vdir, struct dentry *dentry,
+ 		       umode_t mode, bool excl)
+ #else
+-static int bch2_create(struct mnt_idmap *idmap,
++static int bch2_create(bch2_mnt_idmap *idmap,
+ 		       struct inode *vdir, struct dentry *dentry,
+ 		       umode_t mode)
+ #endif
+@@ -1193,7 +1193,7 @@ static int bch2_unlink(struct inode *vdir, struct dentry *dentry)
+ 	return bch2_err_class(ret);
+ }
+ 
+-static int bch2_symlink(struct mnt_idmap *idmap,
++static int bch2_symlink(bch2_mnt_idmap *idmap,
+ 			struct inode *vdir, struct dentry *dentry,
+ 			const char *symname)
+ {
+@@ -1226,13 +1226,13 @@ err:
+ 	return bch2_err_class(ret);
+ }
+ 
+-static struct dentry *bch2_mkdir(struct mnt_idmap *idmap,
++static struct dentry *bch2_mkdir(bch2_mnt_idmap *idmap,
+ 				 struct inode *vdir, struct dentry *dentry, umode_t mode)
+ {
+ 	return ERR_PTR(bch2_mknod(idmap, vdir, dentry, mode|S_IFDIR, 0));
+ }
+ 
+-static int bch2_rename2(struct mnt_idmap *idmap,
++static int bch2_rename2(bch2_mnt_idmap *idmap,
+ 			struct inode *src_vdir, struct dentry *src_dentry,
+ 			struct inode *dst_vdir, struct dentry *dst_dentry,
+ 			unsigned flags)
+@@ -1379,7 +1379,7 @@ err:
+ 	return bch2_err_class(ret);
+ }
+ 
+-static void bch2_setattr_copy(struct mnt_idmap *idmap,
++static void bch2_setattr_copy(bch2_mnt_idmap *idmap,
+ 			      struct bch_inode_info *inode,
+ 			      struct bch_inode_unpacked *bi,
+ 			      struct iattr *attr)
+@@ -1422,7 +1422,7 @@ static void bch2_setattr_copy(struct mnt_idmap *idmap,
+ }
+ 
+ static int bch2_setattr_nonsize_trans(struct btree_trans *trans,
+-				      struct mnt_idmap *idmap,
++				      bch2_mnt_idmap *idmap,
+ 				      struct bch_inode_info *inode,
+ 				      struct iattr *attr)
+ {
+@@ -1451,7 +1451,7 @@ static int bch2_setattr_nonsize_trans(struct btree_trans *trans,
+ 	return 0;
+ }
+ 
+-int bch2_setattr_nonsize(struct mnt_idmap *idmap,
++int bch2_setattr_nonsize(bch2_mnt_idmap *idmap,
+ 			 struct bch_inode_info *inode,
+ 			 struct iattr *attr)
+ {
+@@ -1491,7 +1491,7 @@ int bch2_setattr_nonsize(struct mnt_idmap *idmap,
+ 	return ret;
+ }
+ 
+-static int bch2_getattr(struct mnt_idmap *idmap,
++static int bch2_getattr(bch2_mnt_idmap *idmap,
+ 			const struct path *path, struct kstat *stat,
+ 			u32 request_mask, unsigned query_flags)
+ {
+@@ -1549,7 +1549,7 @@ static int bch2_getattr(struct mnt_idmap *idmap,
+ 	return 0;
+ }
+ 
+-static int bch2_setattr(struct mnt_idmap *idmap,
++static int bch2_setattr(bch2_mnt_idmap *idmap,
+ 			struct dentry *dentry, struct iattr *iattr)
+ {
+ 	struct bch_inode_info *inode = to_bch_ei(dentry->d_inode);
+@@ -1566,7 +1566,7 @@ static int bch2_setattr(struct mnt_idmap *idmap,
+ 	return bch2_err_class(ret);
+ }
+ 
+-static int bch2_tmpfile(struct mnt_idmap *idmap,
++static int bch2_tmpfile(bch2_mnt_idmap *idmap,
+ 			struct inode *vdir, struct file *file, umode_t mode)
+ {
+ 	struct bch_inode_info *inode =
+@@ -1977,7 +1977,7 @@ static int fssetxattr_inode_update_fn(struct btree_trans *trans,
+ 	return 0;
+ }
+ 
+-static int bch2_fileattr_set(struct mnt_idmap *idmap,
++static int bch2_fileattr_set(bch2_mnt_idmap *idmap,
+ 			     struct dentry *dentry,
+ 			     struct file_kattr *fa)
+ {
+diff --git a/fs/vfs/fs.h b/fs/vfs/fs.h
+index 22ce58196..6ca240d17 100644
+--- a/fs/vfs/fs.h
++++ b/fs/vfs/fs.h
+@@ -203,7 +203,7 @@ struct bch_inode_unpacked;
+ #ifndef NO_BCACHEFS_FS
+ 
+ struct bch_inode_info *
+-__bch2_create(struct mnt_idmap *, struct bch_inode_info *,
++__bch2_create(bch2_mnt_idmap *, struct bch_inode_info *,
+ 	      struct dentry *, umode_t, dev_t, subvol_inum, unsigned);
+ 
+ #if IS_ENABLED(CONFIG_UNICODE)
+@@ -250,7 +250,7 @@ void bch2_inode_update_after_write(struct btree_trans *,
+ int __must_check bch2_write_inode(struct bch_fs *, struct bch_inode_info *,
+ 				  inode_set_fn, void *, unsigned);
+ 
+-int bch2_setattr_nonsize(struct mnt_idmap *,
++int bch2_setattr_nonsize(bch2_mnt_idmap *,
+ 			 struct bch_inode_info *,
+ 			 struct iattr *);
+ int __bch2_unlink(struct inode *, struct dentry *, bool);
+diff --git a/fs/vfs/io.c b/fs/vfs/io.c
+index 85fc29c6c..ab5563a67 100644
+--- a/fs/vfs/io.c
++++ b/fs/vfs/io.c
+@@ -443,7 +443,7 @@ static int bch2_truncate_folios(struct bch_inode_info *inode,
+ 	return ret;
+ }
+ 
+-static int bch2_extend(struct mnt_idmap *idmap,
++static int bch2_extend(bch2_mnt_idmap *idmap,
+ 		       struct bch_inode_info *inode,
+ 		       struct bch_inode_unpacked *inode_u,
+ 		       struct iattr *iattr)
+@@ -464,7 +464,7 @@ static int bch2_extend(struct mnt_idmap *idmap,
+ 	return bch2_setattr_nonsize(idmap, inode, iattr);
+ }
+ 
+-int bchfs_truncate(struct mnt_idmap *idmap,
++int bchfs_truncate(bch2_mnt_idmap *idmap,
+ 		  struct bch_inode_info *inode, struct iattr *iattr)
+ {
+ 	struct bch_fs *c = inode->v.i_sb->s_fs_info;
+diff --git a/fs/vfs/io.h b/fs/vfs/io.h
+index 0b40b306c..7a8d0ad74 100644
+--- a/fs/vfs/io.h
++++ b/fs/vfs/io.h
+@@ -166,7 +166,7 @@ int __must_check bch2_write_inode_size(struct bch_fs *,
+ int bch2_fsync(struct file *, loff_t, loff_t, int);
+ 
+ void bch2_zero_pagecache_posteof(struct bch_inode_info *);
+-int bchfs_truncate(struct mnt_idmap *, struct bch_inode_info *, struct iattr *);
++int bchfs_truncate(bch2_mnt_idmap *, struct bch_inode_info *, struct iattr *);
+ long bch2_fallocate_dispatch(struct file *, int, loff_t, loff_t);
+ 
+ loff_t bch2_remap_file_range(struct file *, loff_t, struct file *,
+diff --git a/fs/vfs/ioctl.c b/fs/vfs/ioctl.c
+index 5ac197ddf..8a0893220 100644
+--- a/fs/vfs/ioctl.c
++++ b/fs/vfs/ioctl.c
+@@ -530,7 +530,7 @@ static inline void bch2_iput(struct bch_inode_info *inode) { iput(&inode->v); }
+ DEFINE_DARRAY_NAMED_FREE_ITEM(darray_inode, struct bch_inode_info *, bch2_iput);
+ 
+ static int bch2_check_path_accessible(struct btree_trans *trans,
+-				      struct mnt_idmap *idmap,
++				      bch2_mnt_idmap *idmap,
+ 				      struct bch_subvolume *child,
+ 				      u32 child_subvol, u32 parent_subvol)
+ {
+@@ -585,7 +585,7 @@ check_perms:
+ }
+ 
+ static int bch2_subvol_readdir_emit(struct btree_trans *trans,
+-				    struct mnt_idmap *idmap,
++				    bch2_mnt_idmap *idmap,
+ 				    u32 parent, u32 child_subvol,
+ 				    char __user *buf, u32 buf_size,
+ 				    u32 *used, u32 *pos)
+@@ -665,7 +665,7 @@ static long bch2_ioctl_subvolume_list(struct bch_fs *c, struct file *filp,
+ 		return bch_err_throw(c, EINVAL_subvol_readdir_pad);
+ 
+ 	u32 parent = inode_inum(file_bch_inode(filp)).subvol;
+-	struct mnt_idmap *idmap = file_mnt_idmap(filp);
++	bch2_mnt_idmap *idmap = file_mnt_idmap(filp);
+ 
+ 	char __user *buf = (char __user *)(unsigned long)arg.buf;
+ 	u32 used = 0;
+@@ -858,7 +858,7 @@ static int bch2_readdir_filter(struct btree_trans *trans, u32 flags,
+  */
+ struct readdir_recursive {
+ 	subvol_inum		dir;
+-	struct mnt_idmap	*idmap;
++	bch2_mnt_idmap	*idmap;
+ 	struct printbuf		*dir_path;
+ 	struct printbuf		*path;
+ 	char __user		*buf;
+@@ -877,7 +877,7 @@ struct readdir_recursive {
+  * path_not_accessible to skip; racing renames and unreachable parents skip.
+  */
+ static int readdir_recursive_path_accessible(struct btree_trans *trans,
+-					     struct mnt_idmap *idmap,
++					     bch2_mnt_idmap *idmap,
+ 					     subvol_inum n, subvol_inum dir)
+ {
+ 	struct bch_inode_info *inode = bch2_vfs_inode_get_trans(trans, n, __func__);

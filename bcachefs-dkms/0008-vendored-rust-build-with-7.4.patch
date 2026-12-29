@@ -1,0 +1,22 @@
+Subject: vendored rust: build with 7.4
+
+7.4 needs rustc 1.88 or later and dropped CONFIG_RUSTC_HAS_SPAN_FILE, so
+the vendored macros took the path for older compilers, which rustc 1.101 no
+longer has. Go by the compiler version instead. DKMS takes the vendored
+stack when rust was updated before the kernel was rebuilt with it.
+---
+diff --git a/fs/Makefile.rust.vendor b/fs/Makefile.rust.vendor
+index 64461befe..48c9074a0 100644
+--- a/fs/Makefile.rust.vendor
++++ b/fs/Makefile.rust.vendor
+@@ -111,7 +111,9 @@ vr-pmac-externs = --extern proc_macro2=$(VRD)/libproc_macro2.rlib \
+ vr-pmac-deps = $(VRD)/libproc_macro2.rmeta $(VRD)/libquote.rmeta $(VRD)/libsyn.rmeta
+ 
+ $(VRD)/libmacros.so: private vr-name := macros
+-$(VRD)/libmacros.so: private vr-flags := --edition=2021 $(vr-pmac-externs)
++# 7.4 needs rustc 1.88 or later and dropped CONFIG_RUSTC_HAS_SPAN_FILE
++$(VRD)/libmacros.so: private vr-flags := --edition=2021 $(vr-pmac-externs) \
++	$(if $(call rustc-min-version,108800),--cfg CONFIG_RUSTC_HAS_SPAN_FILE)
+ $(VRD)/libmacros.so: $(VENDOR)/macros/lib.rs $(vr-pmac-deps) FORCE
+ 	$(call if_changed,bch_vr_pmac)
+ 

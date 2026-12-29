@@ -34,6 +34,12 @@
 #   fallback. 0006 compares the whole line, so that case takes the
 #   vendored stack too.
 #
+# 28/12/2026 (0007 and 0008, for kernel 7.4):
+#   0007  struct mnt_idmap became const throughout the VFS.
+#   0008  the vendored Rust macros looked for a config symbol 7.4 dropped.
+#   Arch and CachyOS moved to 1.40, which is slower (upstream #1277), so
+#   neither has a 1.39.7 that builds with 7.4.
+#
 # Versioning: epoch and pkgver match upstream (3, 1.39.7), and pkgrel
 # sits above Arch's (2) and CachyOS's (2.1). That does not keep this
 # package installed on its own: -Syu compares it only with the first
@@ -46,7 +52,7 @@
 pkgname=bcachefs-dkms
 epoch=3
 pkgver=1.39.7
-pkgrel=2.1
+pkgrel=2.2
 pkgdesc='BCacheFS filesystem utilities'
 arch=('x86_64')
 url='https://bcachefs.org/'
@@ -70,6 +76,8 @@ source=(
   0004-fix-userspace-bvec-compatibility.patch
   0005-rust-helpers-replace-removed-task_euid.patch
   0006-rust-probe-compare-the-full-rustc-version-text.patch
+  0007-vfs-mnt_idmap-is-const-from-7.4.patch
+  0008-vendored-rust-build-with-7.4.patch
 )
 b2sums=('SKIP'
         '55cc2148c23a18f1d286fb77941a03b41ee4b3748728e517e5af06ec88fab41262c67b603907b0da8319bc5f08ff1667edc1480284bd4d3aca72c5412cb68e9f'
@@ -77,7 +85,9 @@ b2sums=('SKIP'
         '608b9f7afd3edff7082fb811e9ddd32d694f42fa3c756b531c060007a115e0536cbf1066d84c00ca680c464b908f7e4f25ec0808c87671c0f015eb435d0f7b13'
         '4425682990f37eae6f9aefaeb32efccdeb83f4b0d3f979c1872ac5adaa32cd6c28b0c7dc3af6e924d412f039f79022948580b1eb78b45f5a414e655c5e8aa2f9'
         'f813f6cfae3e5b07228a4d53480162e47fd8eb53bcf2692406f14ae7685b14dea09c51c9769daa3898c0c59a9805d6e66368d878e00b212092848d66b20f1ebd'
-        '6b371c625ba4d09300c1ad26ee1f9bd6bcbb67449baf7dbceca24c1934f6eace70c16613e93906aa21151e52a9f9df0ab1b19fea08bc5bc8a779d6887c6a99f8')
+        '6b371c625ba4d09300c1ad26ee1f9bd6bcbb67449baf7dbceca24c1934f6eace70c16613e93906aa21151e52a9f9df0ab1b19fea08bc5bc8a779d6887c6a99f8'
+        '299fb251f61c47512ac4d6d49eb22be57039dc650c0319d6e2f46f888dbe9a41ced4f0e34768429840e3afa2a5efcda9d6f1c665c755169297a81b9d94e97b39'
+        'f4722665ebcaa2237047e1fb54899df28910a06008e7b43a29bd9726db46bda2f434af9945b13cf1576842280a6186eed8ec7d1f47ece62da347b2168791428c')
 
 prepare() {
   cd bcachefs-tools
@@ -87,6 +97,8 @@ prepare() {
   patch -Np1 < ../0004-fix-userspace-bvec-compatibility.patch
   patch -Np1 < ../0005-rust-helpers-replace-removed-task_euid.patch
   patch -Np1 < ../0006-rust-probe-compare-the-full-rustc-version-text.patch
+  patch -Np1 < ../0007-vfs-mnt_idmap-is-const-from-7.4.patch
+  patch -Np1 < ../0008-vendored-rust-build-with-7.4.patch
 }
 
 package() {
