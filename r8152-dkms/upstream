@@ -1,0 +1,6 @@
+# The AUR's source: Realtek's driver, mirrored and tagged by date.
+kind=github-tag
+repo=wget/realtek-r8152-linux
+tag_regex=^v[0-9]+(\.[0-9]+)*$
+auto=no
+note=a fixed rebuild of the AUR's r8152-dkms: take the AUR's new PKGBUILD, and drop 0001 (or the whole package) once upstream builds with 7.4

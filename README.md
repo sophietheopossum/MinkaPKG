@@ -145,13 +145,14 @@ without an `upstream` file is simply not tracked.
 | `lib32-libcaca` | [cacalabs/libcaca](https://github.com/cacalabs/libcaca) | **Fixed rebuild of the AUR package of the same name.** The 32-bit libcaca, needed by `lib32-gst-plugins-good` and `steam-native-runtime`; it left `[multilib]` for the AUR. The AUR package still depends on `lib32-imlib2`, whose AUR build is broken, although the library never links imlib2: only the tools `cacaview` and `img2txt` do, and neither is shipped. This one drops that dependency and builds the source of Arch's 64-bit `libcaca` (its tag and two patches) with every driver set by a configure switch. It has the same files, exported symbols and drivers (x11, raw, null) as the 0.99.beta20-2 installed now, the last `[multilib]` build (the AUR's PKGBUILD, built here, would add ncurses). Its version is `0.99.beta20-2`, the same as the AUR package's. Once it is installed, `lib32-imlib2` can be removed. |
 | `minka-syu` | MinkaDE (this repo) | Update checker/notifier: Rust core + AntiWebUI window (`minka-syu-gui`), with the QML UI kept as the fallback. Built from the sibling `MinkaSyu` submodule (no source tarball); the QML UI's Proustite/MinkaLink symlinks are dereferenced into `/usr/share/minka-syu/ui`. After installing, `systemctl --user enable --now minka-syu-check.timer` for periodic checks. |
 | `lxmf-rs` | [FreeTAKTeam/LXMF-rs](https://github.com/FreeTAKTeam/LXMF-rs) | Reticulum + LXMF in Rust. Not in the AUR. `rns-tools` ships eight binary names that collide with `python-rns`, so they install to `/usr/lib/lxmf-rs/bin` instead of `/usr/bin` — see the PKGBUILD comment. |
+| `r8152-dkms` | [wget/realtek-r8152-linux](https://github.com/wget/realtek-r8152-linux) | **Fixed rebuild of the AUR package of the same name.** Realtek's own driver for its USB Ethernet adapters. The AUR's 2.22.1.20261021-1 does not build with kernel 7.4, which changed the arguments of `usb_register_device_driver()`; one patch follows the change. Drop it once the AUR's builds (realtek-r8152-linux #66). |
 | `rbrowser` | [fr33n0w/rBrowser](https://github.com/fr33n0w/rBrowser) | Standalone web UI browser for NomadNet nodes and pages over Reticulum. |
 | `renbrowser` | [Quad4-Software/Ren-Browser](https://github.com/Quad4-Software/Ren-Browser) | Reticulum browser for NomadNet pages. |
 
 ## Building a package that is also in the AUR
 
-`floorp`, `bs-manager-bin`, `buildcache`, `kache` and `lib32-libcaca` share
-their `pkgname` with an AUR package, so the local build shadows it once
+`floorp`, `bs-manager-bin`, `buildcache`, `kache`, `lib32-libcaca` and
+`r8152-dkms` share their `pkgname` with an AUR package, so the local build shadows it once
 `[minka]` is configured. That is intended — but `CheckAURUpdates` still
 queries the real AUR, so pamac may offer the unpatched AUR version as an
 "update". Rebuild from here rather than accepting it, or rename the package if

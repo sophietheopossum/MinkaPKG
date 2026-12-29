@@ -1,0 +1,17 @@
+The kernel's usb_register_device_driver() fills in the module itself from 7.4.
+The kernel's own r8152 made the same change in 7.4.
+https://github.com/wget/realtek-r8152-linux/issues/66
+--- a/r8152.c
++++ b/r8152.c
+@@ -34889,7 +34889,11 @@
+ {
+ 	int ret;
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7,4,0)
++	ret = usb_register_device_driver(&rtl8152_cfgselector_driver);
++#else
+ 	ret = usb_register_device_driver(&rtl8152_cfgselector_driver, THIS_MODULE);
++#endif
+ 	if (ret)
+ 		return ret;
+ 	return usb_register(&rtl8152_driver);
